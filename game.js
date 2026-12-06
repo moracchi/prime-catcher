@@ -25,6 +25,16 @@
   const STORAGE_SCORES = 'pc_highscores_v1';
   const STORAGE_DEX = 'pc_primedex_v1';
   const STORAGE_BADGES = 'pc_badges_v1';
+  const STORAGE_RANKINGS = 'pc_rankings_v1';
+  const STORAGE_PLAYER = 'pc_last_player_v1';
+  const RANKING_LIMIT = 10;
+
+  const MODE_META = {
+    sequential: { icon: '🔢', label: 'じゅんばん' },
+    random:     { icon: '🎲', label: 'ランダム' },
+    timeattack: { icon: '⏱️', label: '60びょう' },
+    dojo:       { icon: '😈', label: '道場' }
+  };
 
   // 実績バッジ定義（12種）
   const BADGE_DEFS = [
@@ -117,6 +127,28 @@
   const scrResult = document.getElementById('screen-result');
   const modDex = document.getElementById('modal-dex');
   const modHelp = document.getElementById('modal-help');
+  const modRankIn = document.getElementById('modal-rankin');
+  const modRanking = document.getElementById('modal-ranking');
+
+  // ランクイン演出＆登録要素
+  const elRankInPanel = document.getElementById('rankin-panel');
+  const elRankInKicker = document.getElementById('rankin-kicker');
+  const elRankInStage = document.getElementById('rankin-medal-stage');
+  const elRankInCrown = document.getElementById('rankin-crown');
+  const elRankInMedal = document.getElementById('rankin-medal');
+  const elRankInPlaceNum = document.getElementById('rankin-place-num');
+  const elRankInHeadline = document.getElementById('rankin-headline');
+  const elRankInSub = document.getElementById('rankin-sub');
+  const elRankInScoreNum = document.getElementById('rankin-score-num');
+  const elRankInGradeTag = document.getElementById('rankin-grade-tag');
+  const elRankInFormArea = document.getElementById('rankin-form-area');
+  const elRankInNameInput = document.getElementById('rankin-name-input');
+  const elIconPicker = document.getElementById('icon-picker');
+
+  // ランキング表要素
+  const elRankingPodium = document.getElementById('ranking-podium');
+  const elRankingList = document.getElementById('ranking-list');
+  const btnRankingClear = document.getElementById('btn-ranking-clear');
 
   // タイトル設定要素
   const optSequential = document.getElementById('opt-sequential');
@@ -135,6 +167,7 @@
 
   // リザルト要素
   const elResNewRecord = document.getElementById('result-new-record');
+  const elResRankInPill = document.getElementById('result-rankin-pill');
   const elResHeading = document.getElementById('result-heading');
   const elResModeInfo = document.getElementById('result-mode-info');
   const elResRank = document.getElementById('result-rank');
@@ -163,6 +196,35 @@
   let highScores = loadJson(STORAGE_SCORES, {});
   let primeDex = new Set(loadJson(STORAGE_DEX, []).filter((n) => Number.isInteger(n) && n >= 2 && n <= DEX_MAX));
   let unlockedBadges = new Set(loadJson(STORAGE_BADGES, []).filter((id) => typeof id === 'string'));
+  let rankings = loadRankings();
+  let lastPlayer = loadJson(STORAGE_PLAYER, { name: 'けんちゃん', icon: '🌟' });
+
+  function loadRankings() {
+    const base = { sequential: [], random: [], timeattack: [], dojo: [] };
+    const raw = loadJson(STORAGE_RANKINGS, null);
+    if (!raw || typeof raw !== 'object') return base;
+    for (const key of Object.keys(base)) {
+      if (Array.isArray(raw[key])) {
+        base[key] = raw[key]
+          .filter((e) => e && typeof e.score === 'number' && Number.isFinite(e.score))
+          .slice(0, RANKING_LIMIT);
+      }
+    }
+    return base;
+  }
+
+  function saveRankings() {
+    saveJson(STORAGE_RANKINGS, rankings);
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
 
   function loadJson(key, fallback) {
     try {
@@ -224,6 +286,14 @@
   let dexRange = 100;
   let dexView = 'primes'; // 'primes' | 'badges'
   let dexReturnTo = 'title';
+  let rankingTab = 'all'; // 'all' | 'sequential' | 'random' | 'timeattack' | 'dojo'
+  let rankingReturnTo = 'title';
+  let highlightRankId = null;
+  let pendingRankEntry = null;
+  let selectedPlayerIcon = (lastPlayer && lastPlayer.icon) || '🌟';
+  let rankInTimers = [];
+  let rankInRollInterval = null;
+  let clearConfirmTimer = null;
 
   // キャンバスサイズ
   let W = window.innerWidth;
@@ -304,6 +374,7 @@
 
   // エフェクト配列
   let particles = [];
+  let fireworks = [];
   let rings = [];
   let beams = [];
   let splitPieces = [];
@@ -314,6 +385,8 @@
   let shakeMag = 0;
   let gatePulse = { color: '#38bdf8', intensity: 0 };
   let celebrateConfetti = false;
+  let celebrateFireworks = false;
+  let fireworkSpawnTimer = 0;
 
   // ===== 3D 遠近投影（z=0 手前 → z=1 奥のゲート） =====
   function getRoadMetrics() {
@@ -540,6 +613,50 @@
     milestoneBanner = { text, life: 0, maxLife: 1.75 };
   }
 
+  /**
+   * ランクインお祝い用の打ち上げ花火を発射する
+   */
+  function launchFirework(xOpt) {
+    const cols = ['#ff4d8d', '#fde047', '#38bdf8', '#4ade80', '#c084fc', '#fb923c'];
+    const color = cols[Math.floor(Math.random() * cols.length)];
+    const x = xOpt !== undefined ? xOpt : W * (0.14 + Math.random() * 0.72);
+    const targetY = H * (0.13 + Math.random() * 0.30);
+    fireworks.push({
+      x,
+      y: H + 10,
+      targetY,
+      vy: -(520 + Math.random() * 200),
+      vx: (Math.random() - 0.5) * 70,
+      color,
+      trail: []
+    });
+  }
+
+  function explodeFirework(fw) {
+    const palette = [fw.color, '#ffffff', '#fde047', '#ff7eb3', '#7dd3fc'];
+    const count = 28;
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.14;
+      const ringSpd = (i % 2 === 0 ? 185 : 115) + Math.random() * 55;
+      particles.push({
+        x: fw.x,
+        y: fw.y,
+        vx: Math.cos(ang) * ringSpd,
+        vy: Math.sin(ang) * ringSpd,
+        gravity: 165,
+        size: i % 3 === 0 ? 8 : 5.5,
+        color: palette[i % palette.length],
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 8,
+        life: 0,
+        maxLife: 0.78 + Math.random() * 0.45,
+        shape: i % 3 === 0 ? 'star' : 'circle'
+      });
+    }
+    spawnRing(fw.x, fw.y, 110, fw.color, 5, 0.48);
+    A.playFireworkPop();
+  }
+
   // ===== セッション生成＆開始 =====
   function createSession() {
     const isTA = config.mode === 'timeattack';
@@ -594,6 +711,16 @@
     countdownTimers = [];
     clearTimeout(resultTimer);
     resultTimer = null;
+    clearRankInTimers();
+  }
+
+  function clearRankInTimers() {
+    rankInTimers.forEach((id) => clearTimeout(id));
+    rankInTimers = [];
+    if (rankInRollInterval !== null) {
+      clearInterval(rankInRollInterval);
+      rankInRollInterval = null;
+    }
   }
 
   function startGame() {
@@ -604,6 +731,7 @@
 
     session = createSession();
     particles = [];
+    fireworks = [];
     rings = [];
     beams = [];
     splitPieces = [];
@@ -612,6 +740,9 @@
     scanWave = null;
     milestoneBanner = null;
     celebrateConfetti = false;
+    celebrateFireworks = false;
+    pendingRankEntry = null;
+    highlightRankId = null;
     shakeMag = 0;
 
     // モードに合わせた BGM 切替
@@ -683,6 +814,8 @@
     scrResult.classList.add('hidden');
     modDex.classList.add('hidden');
     modHelp.classList.add('hidden');
+    modRankIn.classList.add('hidden');
+    modRanking.classList.add('hidden');
     elCountdown.classList.add('hidden');
   }
 
@@ -695,6 +828,8 @@
     state = 'title';
     session = null;
     celebrateConfetti = false;
+    celebrateFireworks = false;
+    pendingRankEntry = null;
     hoveredId = null;
     scanWave = null;
 
@@ -1469,6 +1604,7 @@
     elFloatingAudio.classList.remove('hidden');
 
     elResNewRecord.classList.toggle('hidden', !isNewRecord);
+    elResRankInPill.classList.add('hidden');
     if (isTimeUp) {
       elResHeading.textContent = '⏱️ タイムアップ！！';
     } else if (isCleared) {
@@ -1522,13 +1658,379 @@
         .join('');
     }
 
+    // ランクイン判定（通常モード＆タイムアタック、スコア > 0 で TOP 10 以内）
+    const place = !session.isPracticeRun ? getTentativeRank(config.mode, session.score) : null;
+    const isAllTimeTop1 = !session.isPracticeRun && isOverallFirst(session.score);
+    if (place !== null) {
+      pendingRankEntry = {
+        mode: config.mode,
+        detail: getShortModeDetail(),
+        score: session.score,
+        rank,
+        caught: session.caughtCount,
+        passed: session.passedCount,
+        maxCombo: session.maxCombo,
+        accuracy,
+        cleared: Boolean(isCleared && !isTimeUp),
+        date: formatTodayShort(),
+        place,
+        isAllTimeTop1
+      };
+    } else {
+      pendingRankEntry = null;
+    }
+
     updateTitleMeta();
     clearTimeout(resultTimer);
     resultTimer = setTimeout(() => {
-      if (state === 'result') {
+      if (state !== 'result') return;
+      if (pendingRankEntry) {
+        openRankInCelebration(pendingRankEntry);
+      } else {
         scrResult.classList.remove('hidden');
       }
     }, isCleared ? 620 : 380);
+  }
+
+  // ===== ランキングロジック＆ワクワク演出 =====
+  function getShortModeDetail() {
+    const sp = SPEED_PRESETS[config.speed].label;
+    if (config.mode === 'sequential') {
+      return `${config.seqGoal === 0 ? '∞ずっと' : config.seqGoal + 'まで'}・${sp}`;
+    }
+    if (config.mode === 'dojo') {
+      return `〜${config.dojoMax}・${sp}`;
+    }
+    return `2〜${config.randMax}・${sp}`;
+  }
+
+  function formatTodayShort() {
+    const d = new Date();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${mm}/${dd}`;
+  }
+
+  function getTentativeRank(mode, score) {
+    if (!Number.isFinite(score) || score <= 0) return null;
+    const list = rankings[mode] || [];
+    for (let i = 0; i < list.length; i++) {
+      if (score > list[i].score) return i + 1;
+    }
+    if (list.length < RANKING_LIMIT) return list.length + 1;
+    return null;
+  }
+
+  function getAllRankingEntries() {
+    const all = [];
+    for (const mode of Object.keys(MODE_META)) {
+      const list = rankings[mode] || [];
+      for (const entry of list) {
+        all.push({ ...entry, mode });
+      }
+    }
+    all.sort((a, b) => (b.score - a.score) || (b.accuracy - a.accuracy) || ((b.ts || 0) - (a.ts || 0)));
+    return all.slice(0, RANKING_LIMIT);
+  }
+
+  function isOverallFirst(score) {
+    if (score <= 0) return false;
+    const all = getAllRankingEntries();
+    return all.length === 0 || score > all[0].score;
+  }
+
+  function openRankInCelebration(entry) {
+    clearRankInTimers();
+    const place = entry.place;
+    const meta = MODE_META[entry.mode];
+
+    // 背景でお祝い花火＆虹色紙ふぶきスタート！
+    celebrateConfetti = true;
+    celebrateFireworks = true;
+    fireworkSpawnTimer = 0.25;
+    spawnConfettiRain(36);
+
+    // 初期状態（ドラムロール中）
+    elRankInPanel.classList.remove('is-place-1');
+    elRankInStage.className = 'rankin-medal-stage is-rolling';
+    elRankInMedal.className = 'rankin-medal';
+    elRankInKicker.textContent = '🥁 ドキドキ… じゅんい はっぴょう！';
+    elRankInHeadline.textContent = 'ランキング いり けってい！';
+    elRankInSub.textContent = `${meta.icon} ${meta.label}（${entry.detail}）`;
+    elRankInPlaceNum.textContent = '?';
+    elRankInScoreNum.textContent = '0';
+    elRankInGradeTag.textContent = entry.rank;
+    elRankInFormArea.classList.add('is-waiting');
+
+    // 前回の名前・アイコンをセット
+    const defName = (lastPlayer && lastPlayer.name) ? lastPlayer.name : 'けんちゃん';
+    selectedPlayerIcon = (lastPlayer && lastPlayer.icon) ? lastPlayer.icon : '🌟';
+    elRankInNameInput.value = defName;
+    syncIconPicker();
+
+    modRankIn.classList.remove('hidden');
+    A.playDrumroll();
+
+    // 順位ルーレット＆スコアカウントアップ（約0.9秒）
+    const startTs = performance.now();
+    const duration = 900;
+    let rollVal = 10;
+    rankInRollInterval = setInterval(() => {
+      const ratio = Math.min(1, (performance.now() - startTs) / duration);
+      rollVal = rollVal <= 1 ? 10 : rollVal - 1;
+      elRankInPlaceNum.textContent = String(rollVal);
+      elRankInScoreNum.textContent = Math.round(entry.score * (1 - Math.pow(1 - ratio, 2))).toLocaleString();
+    }, 62);
+
+    // ドラムロール終了 → 順位ドンッ！！
+    const revealId = setTimeout(() => {
+      clearInterval(rankInRollInterval);
+      rankInRollInterval = null;
+
+      elRankInPlaceNum.textContent = String(place);
+      elRankInScoreNum.textContent = entry.score.toLocaleString();
+
+      const tierClass = place === 1 ? 'tier-1' : place === 2 ? 'tier-2' : place === 3 ? 'tier-3' : 'tier-top10';
+      elRankInMedal.className = `rankin-medal ${tierClass}`;
+      elRankInStage.className = `rankin-medal-stage is-revealed${place <= 3 ? ' show-crown' : ''}`;
+      elRankInCrown.textContent = place === 1 ? '👑' : place === 2 ? '🥈' : '🥉';
+
+      if (place === 1) {
+        elRankInPanel.classList.add('is-place-1');
+        elRankInKicker.textContent = '✨🎊 NEW CHAMPION!! 🎊✨';
+        elRankInHeadline.textContent = '👑 新チャンピオン たんじょう！！';
+        triggerFlash('flash-fever');
+        spawnConfettiRain(65);
+        launchFirework(W * 0.22);
+        launchFirework(W * 0.78);
+        rankInTimers.push(setTimeout(() => launchFirework(W * 0.5), 260));
+      } else if (place === 2) {
+        elRankInKicker.textContent = '🎉 すごい！ ひょうしょうだい！ 🎉';
+        elRankInHeadline.textContent = '🥈 堂々の 第2い ゲット！！';
+        triggerFlash('flash-good');
+        spawnConfettiRain(45);
+        launchFirework(W * 0.28);
+        launchFirework(W * 0.72);
+      } else if (place === 3) {
+        elRankInKicker.textContent = '🎉 やったね！ ひょうしょうだい！ 🎉';
+        elRankInHeadline.textContent = '🥉 第3い ランクイン！！';
+        triggerFlash('flash-good');
+        spawnConfettiRain(38);
+        launchFirework(W * 0.5);
+      } else {
+        elRankInKicker.textContent = '⭐ ナイスプレイ！ ⭐';
+        elRankInHeadline.textContent = `🎉 第${place}い ランクイン！！`;
+        triggerFlash('flash-good');
+        spawnConfettiRain(28);
+        launchFirework(W * 0.5);
+      }
+
+      if (entry.isAllTimeTop1) {
+        elRankInSub.textContent = `${meta.icon} ${meta.label}（${entry.detail}） ／ 🌟 そうごう でも 1い!!`;
+      }
+
+      spawnStarBurst(W * 0.5, H * 0.34, place === 1 ? 38 : 24, ['#fde047', '#ff4d8d', '#38bdf8', '#ffffff', '#c084fc'], 1.35);
+      A.playRankIn(place);
+
+      // 登録フォームをふわっと有効化
+      const formId = setTimeout(() => {
+        elRankInFormArea.classList.remove('is-waiting');
+      }, 280);
+      rankInTimers.push(formId);
+    }, duration);
+    rankInTimers.push(revealId);
+  }
+
+  function syncIconPicker() {
+    elIconPicker.querySelectorAll('.icon-opt').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.icon === selectedPlayerIcon);
+    });
+  }
+
+  function savePendingRanking() {
+    if (!pendingRankEntry) return;
+    clearRankInTimers();
+
+    const rawName = (elRankInNameInput.value || '').trim().slice(0, 10);
+    const name = rawName || 'けんちゃん';
+    const id = `r_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+
+    const record = {
+      id,
+      name,
+      icon: selectedPlayerIcon || '🌟',
+      mode: pendingRankEntry.mode,
+      detail: pendingRankEntry.detail,
+      score: pendingRankEntry.score,
+      rank: pendingRankEntry.rank,
+      caught: pendingRankEntry.caught,
+      maxCombo: pendingRankEntry.maxCombo,
+      accuracy: pendingRankEntry.accuracy,
+      cleared: pendingRankEntry.cleared,
+      date: pendingRankEntry.date,
+      ts: Date.now()
+    };
+
+    lastPlayer = { name: record.name, icon: record.icon };
+    saveJson(STORAGE_PLAYER, lastPlayer);
+
+    const list = rankings[record.mode] || [];
+    list.push(record);
+    list.sort((a, b) => (b.score - a.score) || (b.accuracy - a.accuracy) || ((b.ts || 0) - (a.ts || 0)));
+    rankings[record.mode] = list.slice(0, RANKING_LIMIT);
+    saveRankings();
+
+    const finalPlace = rankings[record.mode].findIndex((e) => e.id === id) + 1;
+    if (finalPlace > 0) {
+      elResRankInPill.textContent = finalPlace === 1
+        ? '👑 ランキング 第1い！'
+        : `🏆 ランキング 第${finalPlace}い！`;
+      elResRankInPill.classList.remove('hidden');
+    }
+
+    const modeToOpen = record.mode;
+    pendingRankEntry = null;
+
+    // 登録完了のキラキラ演出＆そのままランキング表へ！
+    A.playRankSave();
+    triggerFlash('flash-good');
+    spawnConfettiRain(44);
+    launchFirework(W * 0.25);
+    launchFirework(W * 0.75);
+
+    modRankIn.classList.add('hidden');
+    openRanking('result', modeToOpen, id);
+  }
+
+  function skipPendingRanking() {
+    clearRankInTimers();
+    A.playUiClick();
+    pendingRankEntry = null;
+    celebrateFireworks = false;
+    modRankIn.classList.add('hidden');
+    if (state === 'result') {
+      scrResult.classList.remove('hidden');
+    }
+  }
+
+  function openRanking(from, initialTab = null, justAddedId = null) {
+    A.unlock();
+    if (!justAddedId) A.playUiClick();
+    rankingReturnTo = from;
+    highlightRankId = justAddedId;
+    if (initialTab) rankingTab = initialTab;
+
+    if (from === 'title') scrTitle.classList.add('hidden');
+    if (from === 'result') scrResult.classList.add('hidden');
+    resetClearConfirm();
+
+    document.getElementById('ranking-tabs').querySelectorAll('.choice-chip').forEach((t) => {
+      t.classList.toggle('active', t.dataset.rmode === rankingTab);
+    });
+
+    modRanking.classList.remove('hidden');
+    renderRankingTable();
+
+    if (justAddedId) {
+      setTimeout(() => {
+        const el = modRanking.querySelector('.is-just-added');
+        if (el && typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 120);
+    }
+  }
+
+  function closeRanking() {
+    A.playUiClick();
+    resetClearConfirm();
+    celebrateFireworks = false;
+    modRanking.classList.add('hidden');
+    if (rankingReturnTo === 'result' && state === 'result') {
+      scrResult.classList.remove('hidden');
+    } else {
+      scrTitle.classList.remove('hidden');
+    }
+  }
+
+  function resetClearConfirm() {
+    clearTimeout(clearConfirmTimer);
+    clearConfirmTimer = null;
+    btnRankingClear.classList.remove('is-confirm');
+    btnRankingClear.textContent = '🗑️ リセット';
+  }
+
+  function renderRankingTable() {
+    const entries = rankingTab === 'all' ? getAllRankingEntries() : (rankings[rankingTab] || []);
+
+    if (entries.length === 0) {
+      elRankingPodium.innerHTML = '';
+      elRankingPodium.classList.add('hidden');
+      const scopeName = rankingTab === 'all' ? 'まだ きろくが ないよ！' : `${MODE_META[rankingTab].icon} ${MODE_META[rankingTab].label}の きろくが まだ ないよ！`;
+      elRankingList.innerHTML = `<div class="ranking-empty">🏆 ${scopeName}<br>プレイして 1いを めざそう！✨</div>`;
+      return;
+    }
+
+    elRankingPodium.classList.remove('hidden');
+    // 表彰台は左から 2位・1位・3位 の並び
+    const podiumOrder = [
+      { idx: 1, place: 2, medal: '🥈 2い' },
+      { idx: 0, place: 1, medal: '🥇 1い' },
+      { idx: 2, place: 3, medal: '🥉 3い' }
+    ];
+
+    elRankingPodium.innerHTML = podiumOrder.map(({ idx, place, medal }) => {
+      const e = entries[idx];
+      if (!e) {
+        return `<div class="podium-slot place-${place} is-empty"><div>${medal}</div><div>---</div></div>`;
+      }
+      const isNew = e.id && e.id === highlightRankId;
+      const mInfo = MODE_META[e.mode] || { icon: '', label: '' };
+      const subLine = rankingTab === 'all'
+        ? `${mInfo.icon}${mInfo.label}・${escapeHtml(e.detail || '')}`
+        : `${escapeHtml(e.detail || '')}`;
+      return `
+        <div class="podium-slot place-${place}${isNew ? ' is-just-added' : ''}">
+          ${place === 1 ? '<div class="podium-crown" aria-hidden="true">👑</div>' : ''}
+          <div class="podium-medal">${medal}${isNew ? ' <span class="new-tag-badge">NEW!</span>' : ''}</div>
+          <div class="podium-avatar">${escapeHtml(e.icon || '🌟')}</div>
+          <div class="podium-name">${escapeHtml(e.name)}</div>
+          <div class="podium-score">${e.score.toLocaleString()}</div>
+          <div class="podium-meta">${subLine}<br>★${e.caught || 0} / ${e.maxCombo || 0}combo</div>
+        </div>
+      `;
+    }).join('');
+
+    const rest = entries.slice(3);
+    if (rest.length === 0) {
+      elRankingList.innerHTML = '';
+      return;
+    }
+
+    elRankingList.innerHTML = rest.map((e, i) => {
+      const place = i + 4;
+      const isNew = e.id && e.id === highlightRankId;
+      const mInfo = MODE_META[e.mode] || { icon: '', label: '' };
+      const modePrefix = rankingTab === 'all' ? `${mInfo.icon}${mInfo.label} ` : '';
+      const clearMark = e.cleared ? ' 🏁' : '';
+      return `
+        <div class="rank-row${isNew ? ' is-just-added' : ''}">
+          <div class="rank-num-badge">${place}</div>
+          <div class="rank-avatar">${escapeHtml(e.icon || '🌟')}</div>
+          <div class="rank-main">
+            <div class="rank-name-line">
+              <span class="rank-name-text">${escapeHtml(e.name)}${clearMark}</span>
+              ${isNew ? '<span class="new-tag-badge">NEW!</span>' : ''}
+            </div>
+            <div class="rank-detail-line">${modePrefix}${escapeHtml(e.detail || '')} ・ ★${e.caught || 0} ・ 最大${e.maxCombo || 0}連 ・ ${e.accuracy ?? 0}% ・ ${escapeHtml(e.date || '')}</div>
+          </div>
+          <div class="rank-score-col">
+            <div class="rank-score-val">${e.score.toLocaleString()}</div>
+            <span class="rank-grade-mini">${escapeHtml(e.rank || 'A')}</span>
+          </div>
+        </div>
+      `;
+    }).join('');
   }
 
   // ===== ヒット判定（手前優先＆親切サイズ） =====
@@ -1646,6 +2148,15 @@
 
   // キーボード操作
   window.addEventListener('keydown', (e) => {
+    const isTyping = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
+    if (isTyping) {
+      if (e.key === 'Enter' && !modRankIn.classList.contains('hidden') && !elRankInFormArea.classList.contains('is-waiting')) {
+        e.preventDefault();
+        savePendingRanking();
+      }
+      return;
+    }
+
     const k = e.key.toLowerCase();
     if (k === 'shift' || k === 'arrowup') {
       if (state === 'playing') {
@@ -1658,6 +2169,7 @@
     if (e.repeat) return;
 
     if (k === 'escape' || k === 'p') {
+      if (!modRanking.classList.contains('hidden')) { closeRanking(); return; }
       if (!modDex.classList.contains('hidden')) { closeDex(); return; }
       if (!modHelp.classList.contains('hidden')) { closeHelp(); return; }
       if (state === 'playing') { pauseGame(); return; }
@@ -1875,6 +2387,58 @@
   document.getElementById('btn-retry').addEventListener('click', startGame);
   document.getElementById('btn-result-home').addEventListener('click', () => { A.playUiClick(); goToTitle(); });
   document.getElementById('btn-result-dex').addEventListener('click', () => openDex('result'));
+  document.getElementById('btn-result-ranking').addEventListener('click', () => openRanking('result', config.mode, highlightRankId));
+
+  document.getElementById('btn-ranking').addEventListener('click', () => openRanking('title', 'all', null));
+  document.getElementById('btn-close-ranking').addEventListener('click', closeRanking);
+  document.getElementById('ranking-tabs').querySelectorAll('.choice-chip').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      A.playUiClick();
+      resetClearConfirm();
+      document.getElementById('ranking-tabs').querySelectorAll('.choice-chip').forEach((t) => t.classList.remove('active'));
+      tab.classList.add('active');
+      rankingTab = tab.dataset.rmode;
+      renderRankingTable();
+    });
+  });
+
+  btnRankingClear.addEventListener('click', () => {
+    A.playUiClick();
+    if (!btnRankingClear.classList.contains('is-confirm')) {
+      btnRankingClear.classList.add('is-confirm');
+      btnRankingClear.textContent = rankingTab === 'all' ? '⚠️ ぜんぶ けす？' : '⚠️ この表を けす？';
+      clearConfirmTimer = setTimeout(resetClearConfirm, 3600);
+      return;
+    }
+    if (rankingTab === 'all') {
+      rankings = { sequential: [], random: [], timeattack: [], dojo: [] };
+    } else {
+      rankings[rankingTab] = [];
+    }
+    highlightRankId = null;
+    saveRankings();
+    resetClearConfirm();
+    renderRankingTable();
+  });
+
+  // ランクイン登録モーダル内の操作
+  elIconPicker.querySelectorAll('.icon-opt').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      A.playUiClick();
+      selectedPlayerIcon = btn.dataset.icon;
+      syncIconPicker();
+    });
+  });
+
+  document.getElementById('quick-names').querySelectorAll('.quick-name-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      A.playUiClick();
+      elRankInNameInput.value = chip.dataset.name;
+    });
+  });
+
+  document.getElementById('btn-rankin-save').addEventListener('click', savePendingRanking);
+  document.getElementById('btn-rankin-skip').addEventListener('click', skipPendingRanking);
 
   document.getElementById('btn-dex').addEventListener('click', () => openDex('title'));
   document.getElementById('btn-close-dex').addEventListener('click', closeDex);
@@ -2034,7 +2598,28 @@
       if (celebrateConfetti && Math.random() < dt * 22) {
         spawnConfettiRain(2);
       }
+      if (celebrateFireworks) {
+        fireworkSpawnTimer -= dt;
+        if (fireworkSpawnTimer <= 0) {
+          launchFirework();
+          fireworkSpawnTimer = 0.72 + Math.random() * 0.65;
+        }
+      }
     }
+
+    // 打ち上げ花火の更新
+    for (const fw of fireworks) {
+      fw.trail.push({ x: fw.x, y: fw.y });
+      if (fw.trail.length > 8) fw.trail.shift();
+      fw.x += fw.vx * dt;
+      fw.y += fw.vy * dt;
+      fw.vy += 120 * dt;
+      if (fw.y <= fw.targetY || fw.vy >= -40) {
+        fw.exploded = true;
+        explodeFirework(fw);
+      }
+    }
+    fireworks = fireworks.filter((fw) => !fw.exploded);
 
     for (const pt of particles) {
       pt.life += dt;
@@ -2254,6 +2839,7 @@
     drawBeams();
     drawSplitPieces();
     drawEscapedPrimes();
+    drawFireworks();
     drawRings();
     drawParticles();
 
@@ -2988,6 +3574,27 @@
       ctx.textBaseline = 'middle';
       ctx.fillText(String(ep.n), 0, 1);
 
+      ctx.restore();
+    }
+  }
+
+  function drawFireworks() {
+    for (const fw of fireworks) {
+      ctx.save();
+      for (let i = 0; i < fw.trail.length; i++) {
+        const pt = fw.trail[i];
+        const f = (i + 1) / fw.trail.length;
+        ctx.fillStyle = fw.color;
+        ctx.globalAlpha = f * 0.7;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 2 + f * 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(fw.x, fw.y, 5, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
   }

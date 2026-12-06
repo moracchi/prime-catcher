@@ -266,9 +266,12 @@
           ▶ ゲーム スタート！
         </button>
 
-        <div class="sub-btn-row">
+        <div class="sub-btn-row sub-btn-row-3">
+          <button id="btn-ranking" class="btn-secondary btn-ranking-gold" type="button">
+            🏆 ランキング
+          </button>
           <button id="btn-dex" class="btn-secondary" type="button">
-            📖 ずかん・バッジ <span id="dex-count-badge" class="count-badge">0/168</span>
+            📖 ずかん <span id="dex-count-badge" class="count-badge">0/168</span>
           </button>
           <button id="btn-help" class="btn-secondary" type="button">
             ❓ あそびかた
@@ -293,7 +296,10 @@
     <!-- ===== リザルト画面 ===== -->
     <section id="screen-result" class="overlay-screen hidden" aria-label="けっかはっぴょう">
       <div class="panel result-panel">
-        <div id="result-new-record" class="new-record-ribbon hidden">🎉 NEW RECORD!! 🎉</div>
+        <div class="result-ribbons">
+          <div id="result-new-record" class="new-record-ribbon hidden">🎉 NEW RECORD!! 🎉</div>
+          <div id="result-rankin-pill" class="rankin-pill hidden">🏆 ランキング 第1い！</div>
+        </div>
         <h2 id="result-heading" class="panel-title result-heading">✨ おつかれさま！</h2>
         <p id="result-mode-info" class="panel-sub">2から じゅんばん（100まで / ふつう）</p>
 
@@ -336,10 +342,102 @@
           </div>
         </div>
 
-        <div class="result-actions">
+        <div class="result-actions result-actions-4">
           <button id="btn-retry" class="btn-primary" type="button">🔄 もういちど！</button>
-          <button id="btn-result-home" class="btn-secondary" type="button">🏠 モードをえらぶ</button>
+          <button id="btn-result-ranking" class="btn-secondary btn-ranking-gold" type="button">🏆 ランキング</button>
           <button id="btn-result-dex" class="btn-secondary" type="button">📖 ずかん</button>
+          <button id="btn-result-home" class="btn-secondary" type="button">🏠 もどる</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== ランクインお祝い＆なまえ登録モーダル ===== -->
+    <section id="modal-rankin" class="overlay-screen rankin-screen hidden" aria-label="ランキング入りお祝い">
+      <div class="sunburst-bg" aria-hidden="true"></div>
+      <div class="panel rankin-panel" id="rankin-panel">
+        <div id="rankin-kicker" class="rankin-kicker">🥁 ドキドキ… じゅんい はっぴょう！</div>
+
+        <div id="rankin-medal-stage" class="rankin-medal-stage is-rolling">
+          <div class="rankin-crown" id="rankin-crown" aria-hidden="true">👑</div>
+          <div class="rankin-medal" id="rankin-medal">
+            <span class="medal-prefix">第</span>
+            <span id="rankin-place-num" class="medal-num">?</span>
+            <span class="medal-suffix">い</span>
+          </div>
+          <div class="rankin-sparkles" aria-hidden="true">
+            <span class="sp s1">✨</span><span class="sp s2">⭐</span>
+            <span class="sp s3">🌟</span><span class="sp s4">✨</span>
+          </div>
+        </div>
+
+        <h2 id="rankin-headline" class="rankin-headline">ランキング いり！！</h2>
+        <p id="rankin-sub" class="rankin-sub">2から じゅんばん</p>
+
+        <div class="rankin-score-banner">
+          <span class="rs-label">SCORE</span>
+          <strong id="rankin-score-num" class="rs-value">0</strong>
+          <span id="rankin-grade-tag" class="rs-grade">A</span>
+        </div>
+
+        <!-- なまえ＆アイコン登録フォーム（順位発表後にふわっと開く） -->
+        <div id="rankin-form-area" class="rankin-form-area is-waiting">
+          <div class="rankin-field-label">🎨 アイコンを えらぼう</div>
+          <div id="icon-picker" class="icon-picker" role="radiogroup" aria-label="アイコン">
+            <button type="button" class="icon-opt active" data-icon="🌟">🌟</button>
+            <button type="button" class="icon-opt" data-icon="🐱">🐱</button>
+            <button type="button" class="icon-opt" data-icon="🚀">🚀</button>
+            <button type="button" class="icon-opt" data-icon="🦖">🦖</button>
+            <button type="button" class="icon-opt" data-icon="👑">👑</button>
+            <button type="button" class="icon-opt" data-icon="🎮">🎮</button>
+            <button type="button" class="icon-opt" data-icon="🦄">🦄</button>
+            <button type="button" class="icon-opt" data-icon="⚡">⚡</button>
+          </div>
+
+          <div class="rankin-field-label">✏️ なまえを いれてね（10もじまで）</div>
+          <input id="rankin-name-input" class="rankin-input" type="text" maxlength="10" placeholder="けんちゃん" autocomplete="off">
+          <div class="quick-names" id="quick-names">
+            <button type="button" class="quick-name-chip" data-name="けんちゃん">けんちゃん</button>
+            <button type="button" class="quick-name-chip" data-name="パパ">パパ</button>
+            <button type="button" class="quick-name-chip" data-name="ママ">ママ</button>
+            <button type="button" class="quick-name-chip" data-name="ゲスト">ゲスト</button>
+          </div>
+
+          <button id="btn-rankin-save" class="btn-primary btn-rankin-save" type="button">
+            <span class="btn-shine" aria-hidden="true"></span>
+            🎉 ランキングに とうろく！
+          </button>
+          <button id="btn-rankin-skip" class="btn-link-skip" type="button">
+            とうろくせず けっかを見る
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== ランキング表モーダル ===== -->
+    <section id="modal-ranking" class="overlay-screen hidden" aria-label="ランキング表">
+      <div class="panel modal-panel ranking-modal-panel">
+        <div class="modal-header">
+          <h2 class="panel-title">🏆 ランキング TOP 10</h2>
+          <button id="btn-close-ranking" class="close-btn" type="button" aria-label="とじる">✕</button>
+        </div>
+
+        <div class="chip-row ranking-tabs" id="ranking-tabs">
+          <button type="button" class="choice-chip active" data-rmode="all">👑 そうごう</button>
+          <button type="button" class="choice-chip" data-rmode="sequential">🔢 じゅんばん</button>
+          <button type="button" class="choice-chip" data-rmode="random">🎲 ランダム</button>
+          <button type="button" class="choice-chip" data-rmode="timeattack">⏱️ 60びょう</button>
+          <button type="button" class="choice-chip" data-rmode="dojo">😈 道場</button>
+        </div>
+
+        <!-- TOP 3 立体表彰台 -->
+        <div id="ranking-podium" class="ranking-podium"></div>
+
+        <!-- 4位〜10位（または空メッセージ） -->
+        <div id="ranking-list" class="ranking-list"></div>
+
+        <div class="ranking-footer">
+          <span class="ranking-note">※このブラウザに ほぞんされます（れんしゅうは対象外）</span>
+          <button id="btn-ranking-clear" class="btn-danger-mini" type="button">🗑️ リセット</button>
         </div>
       </div>
     </section>

@@ -530,6 +530,111 @@
     });
   }
 
+  /**
+   * ランクイン順位発表前のワクワク・ドラムロール（約0.9秒）
+   */
+  function playDrumroll() {
+    if (!seEnabled) return;
+    const audio = ensureContext();
+    if (!audio) return;
+    const t = audio.currentTime;
+    const hits = 14;
+    for (let i = 0; i < hits; i++) {
+      const f = i / (hits - 1);
+      const at = t + i * 0.062;
+      // スネア風の軽いノイズ＋ピッチ上昇トーン
+      playNoise(at, 0.038, 0.05 + f * 0.11, 1600 + f * 1200, seGain);
+      playTone({
+        freq: 220 + f * 240,
+        type: 'triangle',
+        startTime: at,
+        duration: 0.055,
+        volume: 0.07 + f * 0.11,
+        filterFreq: 2200
+      });
+    }
+  }
+
+  /**
+   * ランクイン確定ファンファーレ（1位 / 2〜3位 / 4〜10位で豪華さが変化）
+   * @param {number} place 1〜10 の順位
+   */
+  function playRankIn(place) {
+    if (!seEnabled) return;
+    const audio = ensureContext();
+    if (!audio) return;
+    const t = audio.currentTime;
+
+    if (place === 1) {
+      // 1位：王者のグランドファンファーレ！
+      const seq = [
+        { m: 72, at: 0.00, d: 0.12 },
+        { m: 72, at: 0.11, d: 0.10 },
+        { m: 72, at: 0.21, d: 0.12 },
+        { m: 76, at: 0.33, d: 0.18 },
+        { m: 79, at: 0.50, d: 0.16 },
+        { m: 84, at: 0.66, d: 0.72 }
+      ];
+      seq.forEach((n) => {
+        playTone({ freq: midiToFreq(n.m), type: 'triangle', startTime: t + n.at, duration: n.d + 0.1, volume: 0.28, filterFreq: 5200 });
+        playTone({ freq: midiToFreq(n.m - 12), type: 'sine', startTime: t + n.at, duration: n.d + 0.08, volume: 0.16 });
+      });
+      // キラキラ和音＋ハープアルペジオ
+      [76, 79, 84, 88, 91, 96].forEach((m, i) => {
+        playTone({ freq: midiToFreq(m), type: 'sine', startTime: t + 0.66 + i * 0.045, duration: 0.65, volume: 0.15 });
+      });
+      playNoise(t + 0.66, 0.22, 0.09, 4200, seGain);
+    } else if (place <= 3) {
+      // 2〜3位：表彰台ファンファーレ！
+      const seq = [
+        { m: 67, at: 0.00, d: 0.11 },
+        { m: 72, at: 0.10, d: 0.11 },
+        { m: 76, at: 0.20, d: 0.12 },
+        { m: 79, at: 0.32, d: 0.15 },
+        { m: 84, at: 0.46, d: 0.52 }
+      ];
+      seq.forEach((n) => {
+        playTone({ freq: midiToFreq(n.m), type: 'triangle', startTime: t + n.at, duration: n.d + 0.08, volume: 0.25 });
+      });
+      [76, 79, 88].forEach((m, i) => {
+        playTone({ freq: midiToFreq(m), type: 'sine', startTime: t + 0.46 + i * 0.04, duration: 0.48, volume: 0.14 });
+      });
+    } else {
+      // 4〜10位：ポップなランクインジングル
+      [72, 76, 79, 84].forEach((m, i) => {
+        playTone({ freq: midiToFreq(m), type: 'triangle', startTime: t + i * 0.075, duration: 0.34, volume: 0.22 });
+        playTone({ freq: midiToFreq(m + 12), type: 'sine', startTime: t + i * 0.075 + 0.02, duration: 0.26, volume: 0.09 });
+      });
+    }
+  }
+
+  /**
+   * ランキング登録完了のキラリン決定音
+   */
+  function playRankSave() {
+    if (!seEnabled) return;
+    const audio = ensureContext();
+    if (!audio) return;
+    const t = audio.currentTime;
+    [72, 79, 84, 88, 96].forEach((m, i) => {
+      playTone({ freq: midiToFreq(m), type: i % 2 === 0 ? 'triangle' : 'sine', startTime: t + i * 0.045, duration: 0.36, volume: 0.2 });
+    });
+    playNoise(t, 0.08, 0.07, 4800, seGain);
+  }
+
+  /**
+   * 打ち上げ花火のポップな炸裂音
+   */
+  function playFireworkPop() {
+    if (!seEnabled) return;
+    const audio = ensureContext();
+    if (!audio) return;
+    const t = audio.currentTime;
+    playNoise(t, 0.14, 0.075, 2200, seGain);
+    playTone({ freq: 240, endFreq: 75, type: 'sine', startTime: t, duration: 0.13, volume: 0.14 });
+    playTone({ freq: 1180 + Math.random() * 480, type: 'sine', startTime: t + 0.03, duration: 0.18, volume: 0.08 });
+  }
+
   function playFever() {
     if (!seEnabled) return;
     const audio = ensureContext();
@@ -824,6 +929,10 @@
     playScan,
     playBadge,
     playTimeWarn,
+    playDrumroll,
+    playRankIn,
+    playRankSave,
+    playFireworkPop,
     playFever,
     playStageUp,
     playCountdown,
