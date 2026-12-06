@@ -1,6 +1,8 @@
 /**
- * けんちゃんの 素数を捕まえろ！ — メインゲームエンジン
- * 数字が手前から奥へ流れる 3D 遠近ロード、演出、入力、UI、図鑑コレクションを管理します。
+ * 素数をつかまえろ！Another — メインゲームエンジン
+ * 手前から奥へ数字が流れる 3D 遠近ロード、4つのモード、
+ * 特殊カード（ゴールド / CHANCE）、アイテムオーブ（💖 / ❄️ / 🧲 / ⏰）、
+ * ヒントスキャン・早送りダッシュ・実績バッジ・そすうずかんを管理します。
  */
 (function (global) {
   'use strict';
@@ -12,59 +14,100 @@
   // ===== 定数 =====
   const MAX_LIVES = 5;
   const FEVER_THRESHOLD = 10;
+  const TIME_ATTACK_SEC = 60;
+  const TIME_PENALTY_SEC = 3;
+  const INITIAL_SCANS = 3;
+  const MAX_SCANS = 5;
+  const SLOW_DURATION = 5.0;
   const DEX_MAX = 1000;
   const ALL_DEX_PRIMES = M.getPrimesUpTo(DEX_MAX); // 168個
+
   const STORAGE_SCORES = 'pc_highscores_v1';
   const STORAGE_DEX = 'pc_primedex_v1';
+  const STORAGE_BADGES = 'pc_badges_v1';
 
-  // ネタバレ防止用のカラフルなキャンディパレット（素数/合成数に関係なく割り当て）
-  const CARD_PALETTES = [
-    { name: 'pink',   main: '#ff5c93', dark: '#d62467', light: '#ffe1ec', glow: 'rgba(255,92,147,0.45)' },
-    { name: 'cyan',   main: '#06b6d4', dark: '#0e7490', light: '#d8f8ff', glow: 'rgba(6,182,212,0.45)' },
-    { name: 'yellow', main: '#f59e0b', dark: '#b45309', light: '#fef3c7', glow: 'rgba(245,158,11,0.45)' },
-    { name: 'purple', main: '#8b5cf6', dark: '#5b21b6', light: '#ede9fe', glow: 'rgba(139,92,246,0.45)' },
-    { name: 'orange', main: '#f97316', dark: '#c2410c', light: '#ffedd5', glow: 'rgba(249,115,22,0.45)' },
-    { name: 'mint',   main: '#10b981', dark: '#047857', light: '#d1fae5', glow: 'rgba(16,185,129,0.45)' }
+  // 実績バッジ定義（12種）
+  const BADGE_DEFS = [
+    { id: 'first_prime',   icon: '🌟', name: 'はじめてのそすう',   desc: 'そすうを 1こ つかまえる' },
+    { id: 'twin_hunter',   icon: '👯', name: 'ふたごハンター',     desc: 'ふたごそすうを れんぞくキャッチ' },
+    { id: 'fever_master',  icon: '🌈', name: 'フィーバー！',       desc: '10コンボで FEVER に とつにゅう' },
+    { id: 'combo_20',      icon: '💎', name: '20れんぞく！',       desc: '20コンボを たっせいする' },
+    { id: 'gold_get',      icon: '✨', name: 'ゴールドハンター',   desc: 'ゴールドカードに せいかいする' },
+    { id: 'challenge_win', icon: '🎯', name: 'みやぶり名人',       desc: 'CHANCE カードを 正しく見やぶる' },
+    { id: 'trap_57',       icon: '🕵️', name: '57のわな回避',       desc: 'ゆうめいな 57(3×19) を スルー！' },
+    { id: 'trap_91',       icon: '🦊', name: '91のわな回避',       desc: 'ゆうめいな 91(7×13) を スルー！' },
+    { id: 'magnet_zap',    icon: '🧲', name: 'マグネット名人',     desc: 'マグネットで そすうを 一気キャッチ' },
+    { id: 'seq_100',       icon: '👑', name: '100までせいは！',    desc: 'じゅんばん「100まで」を クリア' },
+    { id: 'dojo_10',       icon: '😈', name: 'Anotherの達人',      desc: 'ひっかけ道場で 10もん せいかい' },
+    { id: 'dex_25',        icon: '📖', name: 'ずかんコレクター',   desc: 'そすうずかんを 25こ あつめる' }
   ];
 
-  // 空・景色のテーマ（進行に応じて変化）
+  // ネタバレ防止用のカラフルなキャンディパレット
+  const CARD_PALETTES = [
+    { name: 'pink',   main: '#ff5c93', dark: '#d62467', light: '#ffe1ec' },
+    { name: 'cyan',   main: '#06b6d4', dark: '#0e7490', light: '#d8f8ff' },
+    { name: 'yellow', main: '#f59e0b', dark: '#b45309', light: '#fef3c7' },
+    { name: 'purple', main: '#8b5cf6', dark: '#5b21b6', light: '#ede9fe' },
+    { name: 'orange', main: '#f97316', dark: '#c2410c', light: '#ffedd5' },
+    { name: 'mint',   main: '#10b981', dark: '#047857', light: '#d1fae5' }
+  ];
+
+  // アイテムオーブの見た目定義
+  const ITEM_DEFS = {
+    heart:  { emoji: '💖', label: 'HP+1',   bg1: '#ffe4e6', bg2: '#fb7185', ring: '#e11d48' },
+    time:   { emoji: '⏰', label: '+5びょう', bg1: '#fef9c3', bg2: '#f59e0b', ring: '#b45309' },
+    slow:   { emoji: '❄️', label: 'スロー',  bg1: '#e0f2fe', bg2: '#38bdf8', ring: '#0284c7' },
+    magnet: { emoji: '🧲', label: '全キャッチ', bg1: '#f3e8ff', bg2: '#a855f7', ring: '#6d28d9' }
+  };
+
+  // 空・景色のテーマ
   const SKY_THEMES = [
     { top: '#0ea5e9', mid: '#7dd3fc', low: '#fef9c3', hill1: '#4ade80', hill2: '#22c55e', roadA: '#3b2d7a', roadB: '#4c3a9c' },
     { top: '#06b6d4', mid: '#67e8f9', low: '#d9f99d', hill1: '#34d399', hill2: '#10b981', roadA: '#233b6e', roadB: '#2d4d8f' },
     { top: '#f43f5e', mid: '#fb923c', low: '#fef08a', hill1: '#a78bfa', hill2: '#7c3aed', roadA: '#3d2463', roadB: '#513182' },
-    { top: '#6366f1', mid: '#c084fc', low: '#fbcfe8', hill1: '#38bdf8', hill2: '#0284c7', roadA: '#241c54', roadB: '#35297a' }
+    { top: '#312e81', mid: '#7c3aed', low: '#f472b6', hill1: '#38bdf8', hill2: '#1d4ed8', roadA: '#1e1b4b', roadB: '#3b0764' }
   ];
 
-  // スピード設定（zSpeed = 1秒あたりの奥行き進行量、1.0でゲート到達）
+  // スピード設定
   const SPEED_PRESETS = {
-    slow:   { label: 'ゆっくり', zBase: 0.138, zMax: 0.195, intervalBase: 2.35, intervalMin: 1.75, ramp: 0.0012 },
+    slow:   { label: 'ゆっくり', zBase: 0.138, zMax: 0.195, intervalBase: 2.35, intervalMin: 1.72, ramp: 0.0012 },
     normal: { label: 'ふつう',   zBase: 0.188, zMax: 0.295, intervalBase: 1.70, intervalMin: 1.12, ramp: 0.0020 },
     fast:   { label: 'はやい',   zBase: 0.262, zMax: 0.415, intervalBase: 1.18, intervalMin: 0.76, ramp: 0.0028 }
   };
 
-  // 3レーンのロード内相対 X オフセット
   const LANE_OFFSETS = [-0.60, 0, 0.60];
-  // 順番モード用のジグザグレーン順（見やすく重ならない）
   const SEQ_LANE_PATTERN = [1, 0, 1, 2];
 
   // ===== DOM 要素 =====
   const canvas = document.getElementById('game-canvas');
   const ctx = canvas.getContext('2d');
   const elFlash = document.getElementById('screen-flash');
+  const elBadgeToast = document.getElementById('badge-toast');
+  const elBadgeToastIcon = document.getElementById('badge-toast-icon');
+  const elBadgeToastName = document.getElementById('badge-toast-name');
   const elFloatingAudio = document.getElementById('floating-audio');
+
   const elHud = document.getElementById('hud');
   const elHudScore = document.getElementById('hud-score');
   const elHudCombo = document.getElementById('hud-combo');
   const elHudComboChip = document.getElementById('hud-combo-chip');
+  const elHudProgressChip = document.getElementById('hud-progress-chip');
   const elHudProgressLabel = document.getElementById('hud-progress-label');
   const elHudProgress = document.getElementById('hud-progress');
   const elHudProgressTrack = document.getElementById('hud-progress-track');
   const elHudProgressFill = document.getElementById('hud-progress-fill');
   const elHudLives = document.getElementById('hud-lives');
+
   const elFeverBanner = document.getElementById('fever-banner');
+  const elSlowBanner = document.getElementById('slow-banner');
+  const elSlowTimerText = document.getElementById('slow-timer-text');
   const elPlayHint = document.getElementById('play-hint');
   const elMascotDock = document.getElementById('mascot-dock');
   const elMascotBubble = document.getElementById('mascot-bubble');
+  const elSkillDock = document.getElementById('skill-dock');
+  const btnScan = document.getElementById('btn-scan');
+  const elScanCount = document.getElementById('scan-count');
+  const btnBoost = document.getElementById('btn-boost');
   const elCountdown = document.getElementById('countdown-overlay');
   const elCountdownText = document.getElementById('countdown-text');
 
@@ -78,6 +121,8 @@
   // タイトル設定要素
   const optSequential = document.getElementById('opt-sequential');
   const optRandom = document.getElementById('opt-random');
+  const optDojo = document.getElementById('opt-dojo');
+  const practiceWrap = document.getElementById('practice-wrap');
   const chkPractice = document.getElementById('chk-practice');
   const elTitleHighscore = document.getElementById('title-highscore');
   const elDexCountBadge = document.getElementById('dex-count-badge');
@@ -103,15 +148,21 @@
   const elResCaughtList = document.getElementById('result-caught-list');
   const elResMissList = document.getElementById('result-miss-list');
 
-  // 図鑑要素
+  // 図鑑＆バッジ要素
+  const viewDexPrimes = document.getElementById('view-dex-primes');
+  const viewDexBadges = document.getElementById('view-dex-badges');
+  const elBadgeTabCount = document.getElementById('badge-tab-count');
   const elDexSummary = document.getElementById('dex-summary');
   const elDexProgressFill = document.getElementById('dex-progress-fill');
   const elDexDetail = document.getElementById('dex-detail');
   const elDexGrid = document.getElementById('dex-grid');
+  const elBadgeSummary = document.getElementById('badge-summary');
+  const elBadgeGrid = document.getElementById('badge-grid');
 
   // ===== 永続データ =====
   let highScores = loadJson(STORAGE_SCORES, {});
   let primeDex = new Set(loadJson(STORAGE_DEX, []).filter((n) => Number.isInteger(n) && n >= 2 && n <= DEX_MAX));
+  let unlockedBadges = new Set(loadJson(STORAGE_BADGES, []).filter((id) => typeof id === 'string'));
 
   function loadJson(key, fallback) {
     try {
@@ -128,37 +179,88 @@
     } catch (_) {}
   }
 
+  // ===== 実績バッジ解除＆トーストキュー =====
+  const toastQueue = [];
+  let toastActive = false;
+
+  function unlockBadge(id) {
+    if (unlockedBadges.has(id)) return;
+    const def = BADGE_DEFS.find((b) => b.id === id);
+    if (!def) return;
+    unlockedBadges.add(id);
+    saveJson(STORAGE_BADGES, Array.from(unlockedBadges));
+    toastQueue.push(def);
+    processToastQueue();
+  }
+
+  function processToastQueue() {
+    if (toastActive || toastQueue.length === 0) return;
+    toastActive = true;
+    const def = toastQueue.shift();
+    elBadgeToastIcon.textContent = def.icon;
+    elBadgeToastName.textContent = def.name;
+    elBadgeToast.classList.remove('hidden');
+    A.playBadge();
+    setTimeout(() => {
+      elBadgeToast.classList.add('hidden');
+      setTimeout(() => {
+        toastActive = false;
+        processToastQueue();
+      }, 220);
+    }, 2400);
+  }
+
   // ===== 設定＆状態 =====
   const config = {
-    mode: 'sequential', // 'sequential' | 'random'
+    mode: 'sequential', // 'sequential' | 'random' | 'timeattack' | 'dojo'
     seqGoal: 100,       // 50, 100, 200, 0(エンドレス)
     randMax: 100,       // 50, 100, 300, 1000
+    dojoMax: 100,       // 100, 300, 1000
     speed: 'normal',    // 'slow' | 'normal' | 'fast'
     practice: false
   };
 
   let state = 'title'; // 'title' | 'countdown' | 'playing' | 'paused' | 'result'
   let dexRange = 100;
+  let dexView = 'primes'; // 'primes' | 'badges'
   let dexReturnTo = 'title';
 
-  // キャンバスサイズ（CSSピクセル）
+  // キャンバスサイズ
   let W = window.innerWidth;
   let H = window.innerHeight;
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-  // ポインター位置（ホバー演出用）
+  // 入力・早送り状態
   let pointerX = -9999;
   let pointerY = -9999;
   let hoveredId = null;
+  let boostByButton = false;
+  let boostByKey = false;
+  let boostByHold = false;
+  let canvasHoldTimer = null;
 
-  // アニメーション用時間
+  function isBoosting() {
+    return state === 'playing' && (boostByButton || boostByKey || boostByHold);
+  }
+
+  function clearAllBoosts() {
+    boostByButton = false;
+    boostByKey = false;
+    boostByHold = false;
+    clearTimeout(canvasHoldTimer);
+    canvasHoldTimer = null;
+    btnBoost.classList.remove('is-active');
+  }
+
+  // アニメーション時間
   let globalTime = 0;
   let roadScroll = 0;
   let lastFrameTime = performance.now();
 
-  // 背景のふわふわ雲＆星
+  // 背景の雲・星・雪結晶（スロー演出用）
   const clouds = [];
   const bgStars = [];
+  const snowFlakes = [];
   for (let i = 0; i < 8; i++) {
     clouds.push({
       x: Math.random(),
@@ -167,7 +269,7 @@
       speed: 0.006 + Math.random() * 0.012
     });
   }
-  for (let i = 0; i < 38; i++) {
+  for (let i = 0; i < 42; i++) {
     bgStars.push({
       x: Math.random(),
       y: Math.random() * 0.34,
@@ -176,13 +278,22 @@
       speed: 1.6 + Math.random() * 2.5
     });
   }
+  for (let i = 0; i < 28; i++) {
+    snowFlakes.push({
+      x: Math.random(),
+      y: Math.random(),
+      r: 3 + Math.random() * 5,
+      speed: 0.08 + Math.random() * 0.12,
+      phase: Math.random() * Math.PI * 2
+    });
+  }
 
-  // デモ用（タイトル画面の背景を流れる数字）
+  // タイトル画面デモ用
   let demoItems = [];
   let demoSpawnTimer = 0;
   let demoNextNum = 2;
 
-  // ゲームセッション状態
+  // ゲームセッション
   let session = null;
   let nextEntityId = 1;
   let countdownTimers = [];
@@ -198,13 +309,13 @@
   let splitPieces = [];
   let escapedPrimes = [];
   let floatTexts = [];
+  let scanWave = null; // { z: 0..1.05 }
   let milestoneBanner = null;
   let shakeMag = 0;
   let gatePulse = { color: '#38bdf8', intensity: 0 };
   let celebrateConfetti = false;
 
-  // ===== 3D 遠近投影 =====
-  // z = 0.0 が手前（画面下）、z = 1.0 が奥のゲート（消失点）
+  // ===== 3D 遠近投影（z=0 手前 → z=1 奥のゲート） =====
   function getRoadMetrics() {
     const isPortrait = H > W * 1.15;
     const vpX = W * 0.5;
@@ -214,21 +325,16 @@
       ? Math.min(W * 0.47, 300)
       : Math.min(W * 0.43, H * 0.58, 430);
     const farHalfW = Math.max(nearHalfW * 0.20, 46);
-    const k = 1.05; // 視認性と立体感を両立する遠近係数
+    const k = 1.05;
     const invFar = 1 / (1 + k);
     return { vpX, vpY, nearY, nearHalfW, farHalfW, k, invFar, denom: 1 - invFar, isPortrait };
   }
 
-  /**
-   * 3D ロード座標 (laneOffset, z) を 2D スクリーン座標に変換する
-   * @param {number} laneOffset -1(左端) 〜 0(中央) 〜 +1(右端)
-   * @param {number} z 0(手前) 〜 1(奥のゲート)
-   */
   function project(laneOffset, z) {
     const m = getRoadMetrics();
     const clampedZ = Math.max(-0.2, z);
     const inv = 1 / (1 + clampedZ * m.k);
-    const t = (1 - inv) / m.denom; // 0(手前) -> 1(奥)
+    const t = (1 - inv) / m.denom;
     const y = m.nearY + (m.vpY - m.nearY) * t;
     const halfW = m.nearHalfW + (m.farHalfW - m.nearHalfW) * t;
     const x = m.vpX + laneOffset * halfW;
@@ -238,7 +344,6 @@
 
   function getBaseCardSize() {
     const m = getRoadMetrics();
-    // 3レーンが横並びでも重ならない基準サイズ
     const maxByRoad = m.nearHalfW * 0.54;
     const maxByHeight = H * 0.165;
     const w = Math.max(76, Math.min(maxByRoad, maxByHeight * 1.16, 134));
@@ -246,7 +351,6 @@
     return { w, h };
   }
 
-  // ===== キャンバスリサイズ =====
   function resizeCanvas() {
     W = window.innerWidth;
     H = window.innerHeight;
@@ -258,26 +362,38 @@
   window.addEventListener('resize', resizeCanvas);
   resizeCanvas();
 
-  // ===== ハイスコアキー =====
+  // ===== スコアキー＆説明 =====
   function getScoreKey() {
-    const sub = config.mode === 'sequential' ? `g${config.seqGoal}` : `r${config.randMax}`;
-    return `${config.mode}_${sub}_${config.speed}`;
+    if (config.mode === 'sequential') return `sequential_g${config.seqGoal}_${config.speed}`;
+    if (config.mode === 'random') return `random_r${config.randMax}_${config.speed}`;
+    if (config.mode === 'timeattack') return `timeattack_r${config.randMax}_${config.speed}`;
+    return `dojo_d${config.dojoMax}_${config.speed}`;
   }
 
   function getModeDescription() {
     const sp = SPEED_PRESETS[config.speed].label;
-    const pract = config.practice ? ' / れんしゅう' : '';
+    const isPract = config.practice && config.mode !== 'timeattack';
+    const pract = isPract ? ' / れんしゅう' : '';
     if (config.mode === 'sequential') {
       const g = config.seqGoal === 0 ? '∞ ずっと' : `${config.seqGoal}まで`;
       return `2から じゅんばん（${g} / ${sp}${pract}）`;
     }
-    return `ランダム（2〜${config.randMax} / ${sp}${pract}）`;
+    if (config.mode === 'random') {
+      return `ランダム（2〜${config.randMax} / ${sp}${pract}）`;
+    }
+    if (config.mode === 'timeattack') {
+      return `60びょうアタック（2〜${config.randMax} / ${sp}）`;
+    }
+    return `Another ひっかけ道場（〜${config.dojoMax} / ${sp}${pract}）`;
   }
 
   function updateTitleMeta() {
     const best = highScores[getScoreKey()] || 0;
     elTitleHighscore.textContent = best.toLocaleString();
     elDexCountBadge.textContent = `${primeDex.size}/${ALL_DEX_PRIMES.length}`;
+    elBadgeTabCount.textContent = `${unlockedBadges.size}/${BADGE_DEFS.length}`;
+    // タイムアタック時はれんしゅう（ライフ∞）トグルをグレーアウト
+    practiceWrap.classList.toggle('is-disabled', config.mode === 'timeattack');
   }
 
   function syncAudioButtons() {
@@ -301,14 +417,12 @@
     clearTimeout(flashTimer);
     flashTimer = setTimeout(() => {
       elFlash.className = 'screen-flash';
-    }, 140);
+    }, 150);
   }
 
   function setMascot(mood, text, durationMs = 2200) {
     elMascotDock.setAttribute('data-mood', mood);
-    if (text) {
-      elMascotBubble.textContent = text;
-    }
+    if (text) elMascotBubble.textContent = text;
     clearTimeout(mascotTimer);
     if (durationMs > 0) {
       mascotTimer = setTimeout(() => {
@@ -325,8 +439,7 @@
       const shapes = ['star', 'circle', 'confetti', 'heart'];
       const shape = shapes[Math.floor(Math.random() * (i % 3 === 0 ? 4 : 3))];
       particles.push({
-        x,
-        y,
+        x, y,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd - 90 * speedMul,
         gravity: shape === 'confetti' ? 280 : 480,
@@ -365,18 +478,14 @@
     rings.push({ x, y, maxR, color, width, life: 0, maxLife });
   }
 
-  function spawnCatchBeam(tx, ty, color, isSpecial) {
-    const sx = W * 0.5;
-    const sy = H + 10;
+  function spawnCatchBeam(tx, ty, color, isSpecial, sx = W * 0.5, sy = H + 10, isElectric = false) {
     beams.push({
-      sx,
-      sy,
-      tx,
-      ty,
+      sx, sy, tx, ty,
       color: isSpecial ? '#ffd23f' : color,
       isSpecial,
+      isElectric,
       life: 0,
-      maxLife: 0.28
+      maxLife: isElectric ? 0.36 : 0.28
     });
   }
 
@@ -404,9 +513,7 @@
 
   function spawnEscapedPrime(x, y, n, palette) {
     escapedPrimes.push({
-      n,
-      x,
-      y,
+      n, x, y,
       vx: (Math.random() < 0.5 ? -1 : 1) * (55 + Math.random() * 45),
       vy: -135,
       color: palette.main,
@@ -418,13 +525,11 @@
 
   function addFloatText(x, y, text, opts = {}) {
     floatTexts.push({
-      x,
-      y,
-      text,
+      x, y, text,
       sub: opts.sub || '',
       color: opts.color || '#ffffff',
       stroke: opts.stroke || '#2b1e54',
-      size: opts.size || 28,
+      size: opts.size || 26,
       vy: opts.vy !== undefined ? opts.vy : -72,
       life: 0,
       maxLife: opts.maxLife || 0.95
@@ -432,35 +537,53 @@
   }
 
   function showMilestone(text) {
-    milestoneBanner = { text, life: 0, maxLife: 1.7 };
+    milestoneBanner = { text, life: 0, maxLife: 1.75 };
   }
 
   // ===== セッション生成＆開始 =====
   function createSession() {
+    const isTA = config.mode === 'timeattack';
+    const isPract = config.practice && !isTA;
+    const isDojo = config.mode === 'dojo';
+
+    let gen = null;
+    if (config.mode === 'random' || isTA) {
+      gen = M.createRandomGenerator(config.randMax);
+    } else if (isDojo) {
+      gen = M.createDojoGenerator(config.dojoMax);
+    }
+
     return {
       items: [],
       score: 0,
       combo: 0,
       maxCombo: 0,
       isFever: false,
-      lives: config.practice ? Infinity : MAX_LIVES,
+      lives: isTA || isPract ? Infinity : MAX_LIVES,
+      isPracticeRun: isPract,
+      timeLeft: isTA ? TIME_ATTACK_SEC : 0,
+      lastWarnSec: 11,
+      slowTimer: 0,
+      scansLeft: INITIAL_SCANS,
+      nextScanChargeCombo: 10,
       caughtCount: 0,
       passedCount: 0,
       wrongCount: 0,
       missedCount: 0,
       spawnedCount: 0,
+      nextItemSpawnAt: 6 + Math.floor(Math.random() * 4),
       finishedSpawning: false,
       nextSeqNum: 2,
       seqLaneIdx: 0,
       lastLane: -1,
       paletteCursor: Math.floor(Math.random() * CARD_PALETTES.length),
-      spawnTimer: 0.35, // すぐ最初の数字が出る
-      randGen: config.mode === 'random' ? M.createRandomGenerator(config.randMax) : null,
+      spawnTimer: 0.35,
+      gen,
       prevCaughtPrime: null,
-      caughtPrimes: [],      // 今回捕まえた素数（重複ありを後で整理）
+      caughtPrimes: [],
       newDexPrimes: new Set(),
-      mistakes: [],          // { n, type: 'wrong' | 'escaped', expr }
-      themeIndex: 0,
+      mistakes: [],
+      themeIndex: isDojo ? 3 : 0,
       nextMilestone: config.mode === 'sequential' ? 20 : 10,
       ended: false
     };
@@ -477,6 +600,7 @@
     A.unlock();
     A.playUiClick();
     clearCountdownTimers();
+    clearAllBoosts();
 
     session = createSession();
     particles = [];
@@ -485,21 +609,34 @@
     splitPieces = [];
     escapedPrimes = [];
     floatTexts = [];
+    scanWave = null;
     milestoneBanner = null;
     celebrateConfetti = false;
     shakeMag = 0;
+
+    // モードに合わせた BGM 切替
+    A.setBgmStyle(config.mode === 'dojo' || config.mode === 'timeattack' ? 'another' : 'pop');
     A.setFever(false);
+    A.setSlow(false);
 
     hideAllScreens();
     elFloatingAudio.classList.add('hidden');
     elHud.classList.remove('hidden');
     elMascotDock.classList.remove('hidden');
+    elSkillDock.classList.remove('hidden');
     elFeverBanner.classList.add('hidden');
+    elSlowBanner.classList.add('hidden');
+    elHudProgressChip.classList.remove('is-urgent');
 
     updateHud();
-    setMascot('happy', config.mode === 'sequential' ? '2から スタートだよ！ じゅんびは いい？' : 'なにが でるかな？ そすうだけ キャッチ！', 0);
 
-    // 操作ヒントを表示
+    const startMsg =
+      config.mode === 'sequential' ? '2から スタートだよ！ じゅんびは いい？'
+      : config.mode === 'timeattack' ? '60びょう で なんこ つかまえられるかな！？'
+      : config.mode === 'dojo' ? 'ひっかけ道場へ ようこそ！ 57や91に きをつけて！'
+      : 'なにが でるかな？ そすうだけ キャッチ！';
+    setMascot('happy', startMsg, 0);
+
     clearTimeout(hintTimer);
     elPlayHint.classList.remove('hidden', 'fade-out');
 
@@ -508,9 +645,9 @@
 
     const steps = [
       { label: '3', num: 3, delay: 0, isGo: false },
-      { label: '2', num: 2, delay: 620, isGo: false },
-      { label: '1', num: 1, delay: 1240, isGo: false },
-      { label: 'GO!!', num: 0, delay: 1860, isGo: true }
+      { label: '2', num: 2, delay: 600, isGo: false },
+      { label: '1', num: 1, delay: 1200, isGo: false },
+      { label: 'GO!!', num: 0, delay: 1800, isGo: true }
     ];
 
     steps.forEach((st) => {
@@ -518,18 +655,17 @@
         if (state !== 'countdown') return;
         elCountdownText.textContent = st.label;
         elCountdownText.className = 'countdown-text' + (st.isGo ? ' is-go' : '');
-        // アニメーション再トリガー
         void elCountdownText.offsetWidth;
         A.playCountdown(st.num);
         if (st.isGo) {
           state = 'playing';
           A.startBgm();
-          spawnStarBurst(W * 0.5, H * 0.48, 22, ['#ffd23f', '#ff4d8d', '#38bdf8', '#22c55e'], 1.15);
+          spawnStarBurst(W * 0.5, H * 0.48, 24, ['#ffd23f', '#ff4d8d', '#38bdf8', '#22c55e', '#a855f7'], 1.15);
           setMascot('star', 'いくよー！ そすうを つかまえろ！', 1800);
           hintTimer = setTimeout(() => {
             elPlayHint.classList.add('fade-out');
             setTimeout(() => elPlayHint.classList.add('hidden'), 650);
-          }, 5200);
+          }, 5000);
         }
       }, st.delay);
       countdownTimers.push(id);
@@ -537,7 +673,7 @@
 
     const hideId = setTimeout(() => {
       elCountdown.classList.add('hidden');
-    }, 2400);
+    }, 2350);
     countdownTimers.push(hideId);
   }
 
@@ -552,17 +688,22 @@
 
   function goToTitle() {
     clearCountdownTimers();
+    clearAllBoosts();
     A.stopBgm();
     A.setFever(false);
+    A.setSlow(false);
     state = 'title';
     session = null;
     celebrateConfetti = false;
     hoveredId = null;
+    scanWave = null;
 
     hideAllScreens();
     elHud.classList.add('hidden');
     elMascotDock.classList.add('hidden');
+    elSkillDock.classList.add('hidden');
     elFeverBanner.classList.add('hidden');
+    elSlowBanner.classList.add('hidden');
     elPlayHint.classList.add('hidden');
     elFloatingAudio.classList.remove('hidden');
     scrTitle.classList.remove('hidden');
@@ -571,6 +712,7 @@
 
   function pauseGame() {
     if (state !== 'playing') return;
+    clearAllBoosts();
     state = 'paused';
     A.stopBgm();
     A.playUiClick();
@@ -601,9 +743,10 @@
     }
 
     if (config.mode === 'sequential') {
+      elHudProgressChip.classList.remove('is-urgent');
       const done = session.caughtCount + session.passedCount + session.wrongCount + session.missedCount;
       if (config.seqGoal > 0) {
-        const total = config.seqGoal - 1; // 2〜goal の個数
+        const total = config.seqGoal - 1;
         const currentDisp = Math.min(config.seqGoal, session.nextSeqNum - (session.spawnedCount > 0 ? 1 : 0));
         elHudProgressLabel.textContent = 'じゅんばん';
         elHudProgress.textContent = `${Math.max(2, currentDisp)} / ${config.seqGoal}`;
@@ -614,33 +757,57 @@
         elHudProgress.textContent = `${Math.max(2, session.nextSeqNum - 1)} 〜 ∞`;
         elHudProgressTrack.classList.add('hidden');
       }
+    } else if (config.mode === 'timeattack') {
+      const sec = Math.max(0, session.timeLeft);
+      elHudProgressLabel.textContent = 'のこりじかん';
+      elHudProgress.textContent = `${sec.toFixed(1)}s`;
+      elHudProgressTrack.classList.remove('hidden');
+      elHudProgressFill.style.width = `${Math.min(100, (sec / TIME_ATTACK_SEC) * 100)}%`;
+      elHudProgressChip.classList.toggle('is-urgent', sec <= 10 && sec > 0);
+    } else if (config.mode === 'dojo') {
+      elHudProgressChip.classList.remove('is-urgent');
+      elHudProgressLabel.textContent = `😈 道場 〜${config.dojoMax}`;
+      elHudProgress.textContent = `★ ${session.caughtCount}こ`;
+      elHudProgressTrack.classList.add('hidden');
     } else {
+      elHudProgressChip.classList.remove('is-urgent');
       elHudProgressLabel.textContent = `2〜${config.randMax}`;
       elHudProgress.textContent = `★ ${session.caughtCount}こ`;
       elHudProgressTrack.classList.add('hidden');
     }
 
     // ライフ表示
-    if (config.practice) {
+    if (config.mode === 'timeattack') {
+      elHudLives.innerHTML = '<span class="lives-infinite">⏱️ -3s/ミス</span>';
+    } else if (session.isPracticeRun) {
       elHudLives.innerHTML = '<span class="lives-infinite">💖 ∞</span>';
     } else {
       let html = '';
       for (let i = 0; i < MAX_LIVES; i++) {
-        html += i < session.lives
-          ? '<span>❤️</span>'
-          : '<span class="heart-lost">🤍</span>';
+        html += i < session.lives ? '<span>❤️</span>' : '<span class="heart-lost">🤍</span>';
       }
       elHudLives.innerHTML = html;
     }
 
+    // スキャン回数表示
+    elScanCount.textContent = String(session.scansLeft);
+    btnScan.classList.toggle('is-empty', session.scansLeft <= 0);
+
+    // バナー表示
     elFeverBanner.classList.toggle('hidden', !session.isFever);
+    if (session.slowTimer > 0) {
+      elSlowBanner.classList.remove('hidden');
+      elSlowTimerText.textContent = session.slowTimer.toFixed(1);
+    } else {
+      elSlowBanner.classList.add('hidden');
+    }
   }
 
-  // ===== 数字スポーン =====
+  // ===== スポーン（数字カード ＆ アイテムオーブ） =====
   function pickLane(isSeq) {
     const busyLanes = new Set();
     for (const it of session.items) {
-      if (it.z < 0.25) busyLanes.add(it.lane);
+      if (it.z < 0.24) busyLanes.add(it.lane);
     }
 
     if (isSeq) {
@@ -660,6 +827,35 @@
     return (session.lastLane + 1) % 3;
   }
 
+  function spawnBonusOrb() {
+    if (!session || session.finishedSpawning) return;
+    const busy = new Set(session.items.filter((it) => it.z < 0.25).map((it) => it.lane));
+    const free = [0, 1, 2].filter((l) => !busy.has(l));
+    if (free.length === 0) return;
+
+    const lane = free[Math.floor(Math.random() * free.length)];
+    const pool = ['slow', 'magnet'];
+    if (config.mode === 'timeattack') {
+      pool.push('time', 'time'); // タイムアタックは +5びょうオーブが出やすい！
+    } else if (!session.isPracticeRun && session.lives < MAX_LIVES) {
+      pool.push('heart', 'heart'); // ライフ減少時はハート回復が出やすい！
+    } else {
+      pool.push('slow');
+    }
+    const itemType = pool[Math.floor(Math.random() * pool.length)];
+
+    session.items.push({
+      id: nextEntityId++,
+      kind: 'item',
+      itemType,
+      lane,
+      z: 0.0,
+      spawnAge: 0,
+      wobblePhase: Math.random() * Math.PI * 2,
+      resolved: false
+    });
+  }
+
   function spawnNumberItem() {
     if (!session || session.finishedSpawning) return;
 
@@ -675,21 +871,34 @@
         session.finishedSpawning = true;
       }
     } else {
-      value = session.randGen.next();
+      value = session.gen.next();
     }
 
     const lane = pickLane(config.mode === 'sequential');
     session.lastLane = lane;
 
-    // ランダム性を持たせつつ連続同色を避ける（素数・合成数とは完全無関係）
     const step = 1 + Math.floor(Math.random() * (CARD_PALETTES.length - 1));
     session.paletteCursor = (session.paletteCursor + step) % CARD_PALETTES.length;
     const palette = CARD_PALETTES[session.paletteCursor];
 
+    // 特殊カード決定（素数・合成数の両方に付くのでネタバレなし！）
+    let variant = 'normal';
+    if (session.spawnedCount >= 4) {
+      const challengeRate = config.mode === 'dojo' ? 0.19 : 0.12;
+      if (M.isChallengeCandidate(value) && Math.random() < challengeRate) {
+        variant = 'challenge';
+      } else if (Math.random() < 0.11) {
+        variant = 'gold';
+      }
+    }
+
     session.items.push({
       id: nextEntityId++,
+      kind: 'number',
       value,
       isPrime: M.isPrime(value),
+      variant,
+      scanned: false,
       lane,
       z: 0.0,
       spawnAge: 0,
@@ -700,62 +909,225 @@
 
     session.spawnedCount++;
     A.playSpawn();
+
+    // ときどき別レーンにキラキラボーナスオーブを同時出現させる
+    if (session.spawnedCount >= session.nextItemSpawnAt && !session.finishedSpawning) {
+      spawnBonusOrb();
+      session.nextItemSpawnAt = session.spawnedCount + 7 + Math.floor(Math.random() * 5);
+    }
+
     updateHud();
   }
 
-  // ===== 判定処理 =====
-  function handleCatchAttempt(item) {
+  // ===== スキル：ヒントスキャン =====
+  function triggerScan() {
+    if (!session || state !== 'playing') return;
+    if (session.scansLeft <= 0) {
+      setMascot('happy', 'スキャンは 10コンボごとに +1 かいふくするよ！', 1800);
+      return;
+    }
+    const targets = session.items.filter((it) => it.kind === 'number' && !it.resolved && !it.scanned);
+    if (targets.length === 0) {
+      setMascot('happy', 'すうじが ながれてきたら おしてね！', 1600);
+      return;
+    }
+
+    session.scansLeft--;
+    scanWave = { z: -0.05 };
+    A.playScan();
+    triggerFlash('flash-scan');
+    for (const it of targets) {
+      it.scanned = true;
+    }
+    setMascot('star', '🔍 レーダースキャン！ ヒントを ひょうじしたよ！', 2200);
+    updateHud();
+  }
+
+  // ===== アイテムオーブ取得 =====
+  function collectOrb(orb) {
+    if (!session || orb.resolved || state !== 'playing') return;
+    orb.resolved = true;
+
+    const p = project(LANE_OFFSETS[orb.lane], orb.z);
+    const base = getBaseCardSize();
+    const cy = p.y - base.h * p.scale * 0.5;
+    const def = ITEM_DEFS[orb.itemType];
+
+    spawnRing(p.x, cy, 95, def.bg2, 7, 0.45);
+    spawnStarBurst(p.x, cy, 24, [def.bg2, '#ffffff', '#ffd23f'], 1.15);
+
+    if (orb.itemType === 'heart') {
+      A.playItemHeart();
+      if (!session.isPracticeRun && session.lives < MAX_LIVES) {
+        session.lives++;
+        addFloatText(p.x, cy, '💖 ライフ +1！', { color: '#ffe4e6', stroke: '#9f1239', size: 26 });
+        setMascot('star', 'やったー！ ハートが 1つ かいふくしたよ！', 2000);
+      } else {
+        session.score += 150;
+        addFloatText(p.x, cy, '💖 まんたん +150！', { color: '#ffe4e6', stroke: '#9f1239', size: 24 });
+      }
+    } else if (orb.itemType === 'time') {
+      A.playItemHeart();
+      session.timeLeft = Math.min(TIME_ATTACK_SEC + 15, session.timeLeft + 5);
+      addFloatText(p.x, cy, '⏰ +5.0びょう！', { color: '#fef08a', stroke: '#92400e', size: 27 });
+      setMascot('star', 'タイムプラス！ まだまだ いけるよー！', 2000);
+    } else if (orb.itemType === 'slow') {
+      A.playItemSlow();
+      triggerFlash('flash-ice');
+      session.slowTimer = SLOW_DURATION;
+      A.setSlow(true);
+      addFloatText(p.x, cy, '❄️ スロータイム！', {
+        sub: '5びょうかん ゆっくり！',
+        color: '#e0f2fe',
+        stroke: '#075985',
+        size: 26,
+        maxLife: 1.2
+      });
+      setMascot('star', '❄️ じかんが ゆっくりになったよ！ じっくり見よう！', 2400);
+    } else if (orb.itemType === 'magnet') {
+      A.playItemMagnet();
+      triggerFlash('flash-magnet');
+      shakeMag = 7;
+
+      const primesOnRoad = session.items.filter((it) => it.kind === 'number' && !it.resolved && it.isPrime);
+      if (primesOnRoad.length > 0) {
+        addFloatText(p.x, cy - 18, `🧲 ${primesOnRoad.length}こ 全キャッチ!!`, {
+          color: '#f3e8ff',
+          stroke: '#4c1d95',
+          size: 28,
+          maxLife: 1.25
+        });
+        for (const pr of primesOnRoad) {
+          handleCatchAttempt(pr, { fromMagnet: true, beamOriginX: p.x, beamOriginY: cy });
+        }
+        unlockBadge('magnet_zap');
+        setMascot('fever', `🧲 そすうマグネット！ ${primesOnRoad.length}こ いっきにキャッチ！`, 2400);
+      } else {
+        session.score += 150;
+        addFloatText(p.x, cy, '🧲 ボーナス +150', {
+          sub: 'いまは そすうが なかったよ！',
+          color: '#f3e8ff',
+          stroke: '#4c1d95',
+          size: 23,
+          maxLife: 1.15
+        });
+        setMascot('wink', '🧲 いま流れてるのは ごうせいすう だけだね！', 2200);
+      }
+    }
+
+    session.items = session.items.filter((it) => !it.resolved);
+    updateHud();
+    checkSequentialClear();
+  }
+
+  // ===== コンボ加算＆共通ボーナス判定 =====
+  function incrementCombo() {
+    session.combo++;
+    if (session.combo > session.maxCombo) session.maxCombo = session.combo;
+
+    if (session.combo >= 20) unlockBadge('combo_20');
+
+    // 10コンボごとにヒントスキャンを +1 チャージ！
+    if (session.combo >= session.nextScanChargeCombo) {
+      if (session.scansLeft < MAX_SCANS) {
+        session.scansLeft++;
+        addFloatText(W - 100, H - 105, '🔍 スキャン +1!', {
+          color: '#a5f3fc',
+          stroke: '#0e7490',
+          size: 19,
+          vy: -42,
+          maxLife: 1.2
+        });
+      }
+      session.nextScanChargeCombo += 10;
+    }
+
+    // FEVER 突入チェック
+    const enteredFever = !session.isFever && session.combo >= FEVER_THRESHOLD;
+    if (enteredFever) {
+      session.isFever = true;
+      A.setFever(true);
+      A.playFever();
+      triggerFlash('flash-fever');
+      spawnConfettiRain(42);
+      showMilestone('🌈 FEVER TIME!! スコア×2 ✨');
+      unlockBadge('fever_master');
+    }
+
+    // 道場モード 10問正解バッジ
+    if (config.mode === 'dojo' && (session.caughtCount + session.passedCount) >= 10) {
+      unlockBadge('dojo_10');
+    }
+
+    return enteredFever;
+  }
+
+  // ===== 判定処理（クリック捕獲） =====
+  function handleCatchAttempt(item, opts = {}) {
     if (!session || !item || item.resolved || state !== 'playing') return;
+    if (item.kind === 'item') {
+      collectOrb(item);
+      return;
+    }
     item.resolved = true;
 
     const p = project(LANE_OFFSETS[item.lane], item.z);
     const base = getBaseCardSize();
     const cardR = base.w * p.scale * 0.55;
+    const cy = p.y - base.h * p.scale * 0.48;
 
     if (item.isPrime) {
       // === 素数キャッチ成功！ ===
       session.caughtCount++;
-      session.combo++;
-      if (session.combo > session.maxCombo) session.maxCombo = session.combo;
+      unlockBadge('first_prime');
 
-      // タイミング評価（手前ほど高得点！）
+      const enteredFever = incrementCombo();
+
       let rating = 'NICE';
-      let ratingLabel = 'NICE!';
-      let ratingColor = '#38bdf8';
+      let ratingLabel = opts.fromMagnet ? 'MAGNET!' : 'NICE!';
+      let ratingColor = opts.fromMagnet ? '#e9d5ff' : '#38bdf8';
       let basePts = 100;
-      if (item.z < 0.36) {
+      if (!opts.fromMagnet) {
+        if (item.z < 0.36) {
+          rating = 'PERFECT';
+          ratingLabel = 'はやっ! PERFECT!!';
+          ratingColor = '#ffd23f';
+          basePts = 150;
+        } else if (item.z >= 0.77) {
+          rating = 'LUCKY';
+          ratingLabel = 'ギリギリ LUCKY!';
+          ratingColor = '#a78bfa';
+          basePts = 80;
+        }
+      } else {
         rating = 'PERFECT';
-        ratingLabel = 'はやっ! PERFECT!!';
-        ratingColor = '#ffd23f';
-        basePts = 150;
-      } else if (item.z >= 0.77) {
-        rating = 'LUCKY';
-        ratingLabel = 'ギリギリ LUCKY!';
-        ratingColor = '#a78bfa';
-        basePts = 80;
+        basePts = 140;
       }
 
-      // 特別な素数チェック
       const trivia = M.getPrimeTrivia(item.value, session.prevCaughtPrime);
       const isSpecial = Boolean(trivia && trivia.special);
+      if (trivia && trivia.isTwin) unlockBadge('twin_hunter');
       session.prevCaughtPrime = item.value;
 
-      // FEVER 突入チェック
-      const enteredFever = !session.isFever && session.combo >= FEVER_THRESHOLD;
-      if (enteredFever) {
-        session.isFever = true;
-        A.setFever(true);
-        A.playFever();
-        triggerFlash('flash-fever');
-        spawnConfettiRain(42);
-        showMilestone('🌈 FEVER TIME!! スコア×2 ✨');
-      }
+      const isGold = item.variant === 'gold';
+      const isChallenge = item.variant === 'challenge';
 
       const comboBonus = Math.min(session.combo * 10, 150);
       const specialBonus = isSpecial ? 100 : 0;
-      const mult = session.isFever ? 2 : 1;
-      const gained = (basePts + comboBonus + specialBonus) * mult;
+      const challengeBonus = isChallenge ? 300 : 0;
+      const feverMult = session.isFever ? 2 : 1;
+      const goldMult = isGold ? 3 : 1;
+      const gained = (basePts + comboBonus + specialBonus) * feverMult * goldMult + challengeBonus;
       session.score += gained;
+
+      if (isGold) {
+        unlockBadge('gold_get');
+        A.playGoldBonus();
+      }
+      if (isChallenge) {
+        unlockBadge('challenge_win');
+        A.playChallengeWin();
+      }
 
       // 図鑑登録
       session.caughtPrimes.push(item.value);
@@ -765,51 +1137,79 @@
         session.newDexPrimes.add(item.value);
         saveJson(STORAGE_DEX, Array.from(primeDex).sort((a, b) => a - b));
         isNewDex = true;
+        if (primeDex.size >= 25) unlockBadge('dex_25');
       }
 
       // 音＆エフェクト
-      A.playCatch(session.combo, rating, isSpecial);
-      spawnCatchBeam(p.x, p.y - base.h * p.scale * 0.45, item.palette.main, isSpecial);
-      const burstColors = isSpecial
-        ? ['#ffd23f', '#ff4d8d', '#ffffff', '#38bdf8', '#a855f7']
-        : [item.palette.main, '#ffd23f', '#ffffff', '#38bdf8'];
-      spawnStarBurst(p.x, p.y - base.h * p.scale * 0.45, isSpecial ? 32 : (rating === 'PERFECT' ? 24 : 16), burstColors, isSpecial ? 1.25 : 1.0);
-      spawnRing(p.x, p.y - base.h * p.scale * 0.45, cardR * 2.4, ratingColor, 7, 0.42);
-      if (rating === 'PERFECT' || isSpecial) {
-        spawnRing(p.x, p.y - base.h * p.scale * 0.45, cardR * 3.1, '#ffffff', 4, 0.52);
-        if (!enteredFever) triggerFlash('flash-good');
+      if (!opts.fromMagnet) {
+        A.playCatch(session.combo, rating, isSpecial);
+      }
+      spawnCatchBeam(
+        p.x,
+        cy,
+        opts.fromMagnet ? '#a855f7' : (isGold ? '#ffd23f' : item.palette.main),
+        isSpecial || isGold,
+        opts.beamOriginX !== undefined ? opts.beamOriginX : W * 0.5,
+        opts.beamOriginY !== undefined ? opts.beamOriginY : H + 10,
+        Boolean(opts.fromMagnet)
+      );
+
+      const burstColors = isGold
+        ? ['#fde047', '#f59e0b', '#ffffff', '#ff4d8d']
+        : isSpecial || isChallenge
+          ? ['#ffd23f', '#ff4d8d', '#ffffff', '#38bdf8', '#a855f7']
+          : [item.palette.main, '#ffd23f', '#ffffff', '#38bdf8'];
+      const pCount = (isGold || isChallenge || isSpecial) ? 34 : (rating === 'PERFECT' ? 24 : 16);
+      spawnStarBurst(p.x, cy, pCount, burstColors, (isGold || isChallenge) ? 1.3 : 1.0);
+      spawnRing(p.x, cy, cardR * 2.5, isGold ? '#fde047' : ratingColor, 7, 0.42);
+      if (rating === 'PERFECT' || isSpecial || isGold || isChallenge) {
+        spawnRing(p.x, cy, cardR * 3.2, '#ffffff', 4, 0.52);
+        if (!enteredFever && !opts.fromMagnet) triggerFlash('flash-good');
       }
 
-      const subText = isSpecial
-        ? trivia.tag
-        : (isNewDex ? '📖 ずかん NEW!' : `★ ${item.value} は そすう！`);
-      addFloatText(p.x, p.y - base.h * p.scale * 0.55, `${ratingLabel} +${gained}`, {
+      const subText = isChallenge
+        ? '🎯 みやぶった！ +300'
+        : isGold
+          ? '✨ GOLD ×3 ボーナス！'
+          : isSpecial
+            ? trivia.tag
+            : isNewDex
+              ? '📖 ずかん NEW!'
+              : `★ ${item.value} は そすう！`;
+
+      addFloatText(p.x, cy - 10, `${ratingLabel} +${gained}`, {
         sub: subText,
-        color: isSpecial ? '#fff59d' : ratingColor,
+        color: isGold ? '#fef08a' : isChallenge ? '#f5d0fe' : ratingColor,
         stroke: '#2b1e54',
-        size: isSpecial ? 28 : 24,
-        maxLife: isSpecial ? 1.35 : 0.98
+        size: (isGold || isChallenge || isSpecial) ? 27 : 23,
+        maxLife: (isGold || isChallenge || isSpecial) ? 1.32 : 0.96
       });
 
-      // マスコット反応
-      if (enteredFever) {
-        setMascot('fever', 'フィーバー！！ スコアが 2ばいだよー！！', 2600);
-      } else if (isSpecial) {
-        setMascot('star', trivia.note, 2900);
-      } else if (isNewDex) {
-        setMascot('star', `やった！ ${item.value} を ずかんに とうろく！`, 2000);
-      } else {
-        const cheers = [
-          `ナイス！ ${item.value} キャッチ！`,
-          `すごい！ ${item.value} は そすう！`,
-          `バッチリ！ ${session.combo}れんぞく！`,
-          `キラキラ〜！ さすがだね！`
-        ];
-        setMascot(session.isFever ? 'fever' : 'star', cheers[session.caughtCount % cheers.length], 1700);
+      // マスコット反応（マグネット一括時は collectOrb 側で喋らせる）
+      if (!opts.fromMagnet) {
+        if (enteredFever) {
+          setMascot('fever', 'フィーバー！！ スコアが 2ばいだよー！！', 2600);
+        } else if (isChallenge) {
+          setMascot('star', `🎯 すごい！ ${item.value} が ほんものの そすうって みやぶった！`, 2700);
+        } else if (isGold) {
+          setMascot('star', `✨ ゴールドキャッチ！ スコア 3ばいだよー！！`, 2400);
+        } else if (isSpecial) {
+          setMascot('star', trivia.note, 2900);
+        } else if (isNewDex) {
+          setMascot('star', `やった！ ${item.value} を ずかんに とうろく！`, 2000);
+        } else {
+          const cheers = [
+            `ナイス！ ${item.value} キャッチ！`,
+            `すごい！ ${item.value} は そすう！`,
+            `バッチリ！ ${session.combo}れんぞく！`,
+            `キラキラ〜！ さすがだね！`
+          ];
+          setMascot(session.isFever ? 'fever' : 'star', cheers[session.caughtCount % cheers.length], 1700);
+        }
       }
 
-      // ランダムモードのステージ変化（10個キャッチごと）
-      if (config.mode === 'random' && session.caughtCount >= session.nextMilestone) {
+      // ランダム / タイムアタック / 道場のステージ変化（10キャッチごと）
+      if (config.mode !== 'sequential' && session.caughtCount >= session.nextMilestone) {
         session.themeIndex = (session.themeIndex + 1) % SKY_THEMES.length;
         showMilestone(`🌟 そすう ${session.nextMilestone}こ キャッチ！`);
         A.playStageUp();
@@ -830,31 +1230,38 @@
       triggerFlash('flash-bad');
       shakeMag = 13;
 
-      const cy = p.y - base.h * p.scale * 0.45;
       spawnSplitPieces(p.x, cy, p.scale, item.value, item.palette);
       spawnRing(p.x, cy, cardR * 2.1, '#fb7185', 6, 0.36);
+      const timeNote = config.mode === 'timeattack' ? `（-${TIME_PENALTY_SEC}s）` : '';
       addFloatText(p.x, cy - 12, `${item.value} = ${expr}`, {
-        sub: 'ごうせいすう！ パカッ💥',
+        sub: `ごうせいすう！ パカッ💥${timeNote}`,
         color: '#ffe4e6',
         stroke: '#9f1239',
-        size: 26,
-        vy: -54,
+        size: 25,
+        vy: -52,
         maxLife: 1.45
       });
 
       setMascot('oops', `あちゃー！ ${hint}`, 3200);
-      consumeLife();
+      applyMissPenalty();
     }
 
-    // 配列から削除
     session.items = session.items.filter((it) => it.id !== item.id);
     checkSequentialMilestone(item.value);
     checkSequentialClear();
   }
 
+  // ===== 判定処理（奥のゲート到達） =====
   function handleGateReached(item) {
     if (!session || item.resolved) return;
     item.resolved = true;
+
+    // アイテムオーブはスルーしてもノーペナルティ
+    if (item.kind === 'item') {
+      const pOrb = project(LANE_OFFSETS[item.lane], 1.0);
+      spawnRing(pOrb.x, getRoadMetrics().vpY - 12, 26, 'rgba(255,255,255,0.5)', 3, 0.28);
+      return;
+    }
 
     const p = project(LANE_OFFSETS[item.lane], 1.0);
     const m = getRoadMetrics();
@@ -862,39 +1269,59 @@
     if (!item.isPrime) {
       // === 合成数を無事にスルー成功！ ===
       session.passedCount++;
-      session.combo++;
-      if (session.combo > session.maxCombo) session.maxCombo = session.combo;
+      const enteredFever = incrementCombo();
 
-      const enteredFever = !session.isFever && session.combo >= FEVER_THRESHOLD;
-      if (enteredFever) {
-        session.isFever = true;
-        A.setFever(true);
-        A.playFever();
-        triggerFlash('flash-fever');
-        spawnConfettiRain(42);
-        showMilestone('🌈 FEVER TIME!! スコア×2 ✨');
-      }
+      const fast = isBoosting();
+      const isGold = item.variant === 'gold';
+      const isChallenge = item.variant === 'challenge';
 
       const mult = session.isFever ? 2 : 1;
-      const gained = 30 * mult;
+      const goldMult = isGold ? 3 : 1;
+      const fastBonus = fast ? 10 : 0;
+      const challengeBonus = isChallenge ? 300 : 0;
+      const gained = (30 * mult * goldMult) + fastBonus + challengeBonus;
       session.score += gained;
 
-      A.playPass();
-      gatePulse = { color: '#22c55e', intensity: 1.0 };
-      spawnRing(p.x, m.vpY - 10, 44, '#4ade80', 4, 0.35);
+      // 有名ひっかけ回避バッジ！
+      if (item.value === 57) unlockBadge('trap_57');
+      if (item.value === 91) unlockBadge('trap_91');
+      if (isGold) {
+        unlockBadge('gold_get');
+        A.playGoldBonus();
+      } else if (isChallenge) {
+        unlockBadge('challenge_win');
+        A.playChallengeWin();
+      } else {
+        A.playPass(fast);
+      }
+
+      gatePulse = { color: isChallenge ? '#c084fc' : isGold ? '#fde047' : '#22c55e', intensity: 1.0 };
+      spawnRing(p.x, m.vpY - 10, isChallenge || isGold ? 64 : 44, isGold ? '#fde047' : '#4ade80', 4.5, 0.36);
 
       const expr = M.formatFactors(item.value);
-      addFloatText(p.x, m.vpY - 26, `OK! +${gained}`, {
+      const label = isChallenge
+        ? `🎯 みやぶった! +${gained}`
+        : isGold
+          ? `✨ GOLD OK! +${gained}`
+          : fast
+            ? `💨 FAST OK! +${gained}`
+            : `OK! +${gained}`;
+
+      addFloatText(p.x, m.vpY - 28, label, {
         sub: `${item.value} = ${expr}`,
-        color: '#bbf7d0',
-        stroke: '#14532d',
-        size: 17,
+        color: isGold ? '#fef08a' : isChallenge ? '#f5d0fe' : '#bbf7d0',
+        stroke: isChallenge ? '#4c1d95' : '#14532d',
+        size: isChallenge || isGold ? 21 : 17,
         vy: -40,
-        maxLife: 0.92
+        maxLife: isChallenge || isGold ? 1.25 : 0.92
       });
 
       if (enteredFever) {
         setMascot('fever', 'フィーバー！！ このちょうしだよ！', 2400);
+      } else if (isChallenge) {
+        setMascot('star', `🎯 おみごと！ ${item.value} = ${expr} の わなを 回避！`, 2600);
+      } else if (item.value === 57 || item.value === 91) {
+        setMascot('star', `🕵️ さすが！ ひっかけの ${item.value} (${expr}) を 見やぶった！`, 2600);
       } else if (session.passedCount % 4 === 0) {
         setMascot(session.isFever ? 'fever' : 'wink', `スルーOK！ ${item.value} = ${expr} だね！`, 1900);
       }
@@ -913,17 +1340,18 @@
 
       spawnEscapedPrime(p.x, m.vpY - 16, item.value, item.palette);
       spawnRing(p.x, m.vpY - 12, 54, '#fb7185', 5, 0.42);
-      addFloatText(p.x, m.vpY - 34, `${item.value} にげられた！`, {
+      const timeNote = config.mode === 'timeattack' ? ` (-${TIME_PENALTY_SEC}s)` : '';
+      addFloatText(p.x, m.vpY - 34, `${item.value} にげられた！${timeNote}`, {
         sub: `${item.value} は そすうだったよ！`,
         color: '#fef08a',
         stroke: '#9f1239',
-        size: 20,
+        size: 19,
         vy: -44,
         maxLife: 1.35
       });
 
       setMascot('oops', `おしいっ！ ${item.value} は そすうだったよ〜！`, 2700);
-      consumeLife();
+      applyMissPenalty();
     }
 
     checkSequentialMilestone(item.value);
@@ -942,68 +1370,83 @@
 
   function resetCombo() {
     session.combo = 0;
+    session.nextScanChargeCombo = 10;
     if (session.isFever) {
       session.isFever = false;
       A.setFever(false);
     }
   }
 
-  function consumeLife() {
-    if (!config.practice) {
+  function applyMissPenalty() {
+    if (config.mode === 'timeattack') {
+      session.timeLeft = Math.max(0, session.timeLeft - TIME_PENALTY_SEC);
+      updateHud();
+      if (session.timeLeft <= 0 && !session.ended) {
+        finishGame(true, true);
+      }
+      return;
+    }
+    if (!session.isPracticeRun) {
       session.lives = Math.max(0, session.lives - 1);
     }
     updateHud();
-    if (!config.practice && session.lives <= 0 && !session.ended) {
-      finishGame(false);
+    if (!session.isPracticeRun && session.lives <= 0 && !session.ended) {
+      finishGame(false, false);
     }
   }
 
   function checkSequentialClear() {
     if (!session || session.ended) return;
-    if (config.mode === 'sequential' && config.seqGoal > 0 && session.finishedSpawning && session.items.length === 0) {
-      finishGame(true);
+    if (config.mode === 'sequential' && config.seqGoal > 0 && session.finishedSpawning) {
+      const remainingNums = session.items.filter((it) => it.kind === 'number' && !it.resolved);
+      if (remainingNums.length === 0) {
+        if (config.seqGoal >= 100) unlockBadge('seq_100');
+        finishGame(true, false);
+      }
     }
   }
 
-  // ===== ゲーム終了＆リザルト表示 =====
-  function finishGame(isCleared) {
+  // ===== ゲーム終了＆リザルト =====
+  function finishGame(isCleared, isTimeUp = false) {
     if (!session || session.ended) return;
     session.ended = true;
+    clearAllBoosts();
     state = 'result';
     A.stopBgm();
     A.setFever(false);
+    A.setSlow(false);
 
-    if (isCleared) {
-      // クリアボーナス
-      const clearBonus = config.practice ? 300 : (500 + session.lives * 150);
+    if (isCleared && !isTimeUp) {
+      const clearBonus = session.isPracticeRun ? 300 : (500 + session.lives * 150);
       session.score += clearBonus;
       A.playClear();
       celebrateConfetti = true;
       spawnConfettiRain(70);
+    } else if (isTimeUp) {
+      A.playClear();
+      celebrateConfetti = session.score >= 1200;
+      if (celebrateConfetti) spawnConfettiRain(48);
     } else {
       A.playGameOver();
     }
 
-    // ハイスコア更新（通常モードのみ保存）
     const key = getScoreKey();
     const prevBest = highScores[key] || 0;
     let isNewRecord = false;
-    if (!config.practice && session.score > prevBest) {
+    if (!session.isPracticeRun && session.score > prevBest) {
       highScores[key] = session.score;
       saveJson(STORAGE_SCORES, highScores);
       isNewRecord = session.score > 0;
     }
     const bestAfter = highScores[key] || 0;
 
-    // 成績計算
     const correct = session.caughtCount + session.passedCount;
     const total = correct + session.wrongCount + session.missedCount;
     const accuracy = total > 0 ? Math.round((correct / total) * 100) : 0;
 
-    // ランク判定
     let rank = 'C';
     let rankClass = 'rank-c';
-    if ((isCleared && session.mistakes.length === 0) || (accuracy >= 98 && total >= 15)) {
+    if ((isCleared && !isTimeUp && session.mistakes.length === 0) || (accuracy >= 98 && total >= 15)) {
       rank = 'S+';
       rankClass = 'rank-sp';
     } else if (accuracy >= 92 && total >= 10) {
@@ -1017,15 +1460,18 @@
       rankClass = 'rank-b';
     }
 
-    // UI 反映
     elHud.classList.add('hidden');
     elMascotDock.classList.add('hidden');
+    elSkillDock.classList.add('hidden');
     elFeverBanner.classList.add('hidden');
+    elSlowBanner.classList.add('hidden');
     elPlayHint.classList.add('hidden');
     elFloatingAudio.classList.remove('hidden');
 
     elResNewRecord.classList.toggle('hidden', !isNewRecord);
-    if (isCleared) {
+    if (isTimeUp) {
+      elResHeading.textContent = '⏱️ タイムアップ！！';
+    } else if (isCleared) {
       elResHeading.textContent = session.mistakes.length === 0
         ? '👑 パーフェクト クリア！！'
         : '🎉 ゴール クリア！！';
@@ -1039,7 +1485,7 @@
     elResRank.textContent = rank;
     elResRank.className = `rank-badge ${rankClass}`;
     elResScore.textContent = session.score.toLocaleString();
-    elResBest.textContent = config.practice
+    elResBest.textContent = session.isPracticeRun
       ? `${bestAfter.toLocaleString()}（れんしゅうは きろくがい）`
       : bestAfter.toLocaleString();
 
@@ -1048,13 +1494,12 @@
     elStatCombo.textContent = String(session.maxCombo);
     elStatAccuracy.textContent = `${accuracy}%`;
 
-    // 捕まえた素数一覧（昇順ユニーク）
     const uniqueCaught = Array.from(new Set(session.caughtPrimes)).sort((a, b) => a - b);
     elNewDexNote.textContent = session.newDexPrimes.size > 0
       ? `（ずかん NEW ${session.newDexPrimes.size}こ！）`
       : '';
     if (uniqueCaught.length === 0) {
-      elResCaughtList.innerHTML = '<span class="empty-note" style="color:#64748b">つぎは 2 や 3 を つかまえてみよう！</span>';
+      elResCaughtList.innerHTML = '<span class="empty-note" style="color:#64748b">つぎは そすうを つかまえてみよう！</span>';
     } else {
       elResCaughtList.innerHTML = uniqueCaught
         .map((n) => {
@@ -1064,7 +1509,6 @@
         .join('');
     }
 
-    // 間違えた数字（ふくしゅう）
     if (session.mistakes.length === 0) {
       elResMissList.innerHTML = '<span class="empty-note">🎊 ノーミス！！ かんぺき だよ！！</span>';
     } else {
@@ -1084,43 +1528,46 @@
       if (state === 'result') {
         scrResult.classList.remove('hidden');
       }
-    }, isCleared ? 650 : 380);
+    }, isCleared ? 620 : 380);
   }
 
-  // ===== ヒット判定（手前の数字を優先＆タップしやすい余裕付き） =====
+  // ===== ヒット判定（手前優先＆親切サイズ） =====
   function findHitItem(clientX, clientY) {
     if (!session || state !== 'playing') return null;
     const base = getBaseCardSize();
 
-    // 手前（z が小さい）順でチェック
     const sorted = [...session.items].sort((a, b) => a.z - b.z);
     for (const it of sorted) {
       if (it.resolved) continue;
       const p = project(LANE_OFFSETS[it.lane], it.z);
-      const cw = base.w * p.scale;
-      const ch = base.h * p.scale;
-      const depthH = Math.max(4, 12 * p.scale);
-      const cx = p.x;
-      const cy = p.y - ch * 0.5 - depthH * 0.5;
-
-      // 奥に行って小さくなってもタップしやすいように最小ヒット半径を確保
-      const pad = 12;
-      const halfW = Math.max(cw * 0.5 + pad, 34);
-      const halfH = Math.max(ch * 0.5 + pad, 34);
-
-      if (
-        clientX >= cx - halfW &&
-        clientX <= cx + halfW &&
-        clientY >= cy - halfH &&
-        clientY <= cy + halfH
-      ) {
-        return it;
+      if (it.kind === 'item') {
+        const r = Math.max(36, base.w * 0.38 * p.scale + 12);
+        const cx = p.x;
+        const cy = p.y - base.h * p.scale * 0.52;
+        if (Math.hypot(clientX - cx, clientY - cy) <= r) return it;
+      } else {
+        const cw = base.w * p.scale;
+        const ch = base.h * p.scale;
+        const depthH = Math.max(4, 12 * p.scale);
+        const cx = p.x;
+        const cy = p.y - ch * 0.5 - depthH * 0.5;
+        const pad = 12;
+        const halfW = Math.max(cw * 0.5 + pad, 34);
+        const halfH = Math.max(ch * 0.5 + pad, 34);
+        if (
+          clientX >= cx - halfW &&
+          clientX <= cx + halfW &&
+          clientY >= cy - halfH &&
+          clientY <= cy + halfH
+        ) {
+          return it;
+        }
       }
     }
     return null;
   }
 
-  // ポインターイベント（マウス・タッチ両対応）
+  // ポインターイベント（空いた場所の長押しで早送りダッシュ！）
   canvas.addEventListener('pointermove', (e) => {
     const rect = canvas.getBoundingClientRect();
     pointerX = e.clientX - rect.left;
@@ -1139,6 +1586,8 @@
     pointerX = -9999;
     pointerY = -9999;
     hoveredId = null;
+    boostByHold = false;
+    clearTimeout(canvasHoldTimer);
   });
 
   canvas.addEventListener('pointerdown', (e) => {
@@ -1152,36 +1601,76 @@
     if (hit) {
       handleCatchAttempt(hit);
     } else {
-      // 何もない場所をタップしても小さな水紋を出して手触りを良くする
       spawnRing(x, y, 26, 'rgba(255,255,255,0.65)', 3, 0.25);
+      clearTimeout(canvasHoldTimer);
+      canvasHoldTimer = setTimeout(() => {
+        if (state === 'playing') {
+          boostByHold = true;
+          btnBoost.classList.add('is-active');
+        }
+      }, 170);
     }
   });
 
-  // キーボード操作（1/2/3 または ←/↓/→ で各レーン最奥の数字をキャッチ、P/Esc で一時停止）
+  const endCanvasHold = () => {
+    clearTimeout(canvasHoldTimer);
+    if (boostByHold) {
+      boostByHold = false;
+      if (!isBoosting()) btnBoost.classList.remove('is-active');
+    }
+  };
+  window.addEventListener('pointerup', endCanvasHold);
+  window.addEventListener('pointercancel', endCanvasHold);
+  window.addEventListener('blur', clearAllBoosts);
+
+  // 右下早送りボタン
+  btnBoost.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    A.unlock();
+    if (state !== 'playing') return;
+    boostByButton = true;
+    btnBoost.classList.add('is-active');
+  });
+  const endBtnBoost = () => {
+    boostByButton = false;
+    if (!isBoosting()) btnBoost.classList.remove('is-active');
+  };
+  btnBoost.addEventListener('pointerup', endBtnBoost);
+  btnBoost.addEventListener('pointerleave', endBtnBoost);
+  btnBoost.addEventListener('pointercancel', endBtnBoost);
+
+  btnScan.addEventListener('click', () => {
+    A.unlock();
+    triggerScan();
+  });
+
+  // キーボード操作
   window.addEventListener('keydown', (e) => {
-    if (e.repeat) return;
     const k = e.key.toLowerCase();
+    if (k === 'shift' || k === 'arrowup') {
+      if (state === 'playing') {
+        e.preventDefault();
+        boostByKey = true;
+        btnBoost.classList.add('is-active');
+      }
+      return;
+    }
+    if (e.repeat) return;
 
     if (k === 'escape' || k === 'p') {
-      if (!modDex.classList.contains('hidden')) {
-        closeDex();
-        return;
-      }
-      if (!modHelp.classList.contains('hidden')) {
-        closeHelp();
-        return;
-      }
-      if (state === 'playing') {
-        pauseGame();
-        return;
-      }
-      if (state === 'paused') {
-        resumeGame();
-        return;
-      }
+      if (!modDex.classList.contains('hidden')) { closeDex(); return; }
+      if (!modHelp.classList.contains('hidden')) { closeHelp(); return; }
+      if (state === 'playing') { pauseGame(); return; }
+      if (state === 'paused') { resumeGame(); return; }
     }
 
     if (state !== 'playing' || !session) return;
+
+    if (k === ' ' || k === 'h') {
+      e.preventDefault();
+      triggerScan();
+      return;
+    }
 
     let lane = -1;
     if (k === '1' || k === 'arrowleft' || k === 'a') lane = 0;
@@ -1190,7 +1679,6 @@
 
     if (lane !== -1) {
       e.preventDefault();
-      // そのレーンで最も奥（ゲートに近い）の未判定アイテムを捕まえる
       const inLane = session.items.filter((it) => !it.resolved && it.lane === lane);
       if (inLane.length > 0) {
         inLane.sort((a, b) => b.z - a.z);
@@ -1199,14 +1687,21 @@
     }
   });
 
-  // タブがバックグラウンドに行ったら自動一時停止
+  window.addEventListener('keyup', (e) => {
+    const k = e.key.toLowerCase();
+    if (k === 'shift' || k === 'arrowup') {
+      boostByKey = false;
+      if (!isBoosting()) btnBoost.classList.remove('is-active');
+    }
+  });
+
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && state === 'playing') {
       pauseGame();
     }
   });
 
-  // ===== そすうずかんモーダル =====
+  // ===== ずかん ＆ バッジモーダル =====
   function openDex(from) {
     A.unlock();
     A.playUiClick();
@@ -1214,7 +1709,7 @@
     if (from === 'title') scrTitle.classList.add('hidden');
     if (from === 'result') scrResult.classList.add('hidden');
     modDex.classList.remove('hidden');
-    renderDex();
+    renderDexModal();
   }
 
   function closeDex() {
@@ -1227,7 +1722,15 @@
     }
   }
 
-  function renderDex() {
+  function renderDexModal() {
+    elBadgeTabCount.textContent = `${unlockedBadges.size}/${BADGE_DEFS.length}`;
+    viewDexPrimes.classList.toggle('hidden', dexView !== 'primes');
+    viewDexBadges.classList.toggle('hidden', dexView !== 'badges');
+    if (dexView === 'primes') renderDexPrimes();
+    else renderBadges();
+  }
+
+  function renderDexPrimes() {
     const caughtTotal = primeDex.size;
     const allTotal = ALL_DEX_PRIMES.length;
     elDexSummary.textContent = `${caughtTotal} / ${allTotal} こ（${Math.round((caughtTotal / allTotal) * 100)}%）`;
@@ -1271,6 +1774,22 @@
     elDexDetail.innerHTML = `<span><strong>${n}</strong>（${order}ばんめの そすう）${extra} <small style="color:#64748b">［2しんすう: ${bin}］</small></span>`;
   }
 
+  function renderBadges() {
+    elBadgeSummary.textContent = `${unlockedBadges.size} / ${BADGE_DEFS.length} こ`;
+    elBadgeGrid.innerHTML = BADGE_DEFS.map((b) => {
+      const ok = unlockedBadges.has(b.id);
+      return `
+        <div class="ach-card${ok ? ' unlocked' : ''}">
+          <span class="ach-icon">${b.icon}</span>
+          <div>
+            <div class="ach-name">${ok ? b.name : '？？？'}</div>
+            <div class="ach-desc">${b.desc}</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
   function openHelp() {
     A.unlock();
     A.playUiClick();
@@ -1296,7 +1815,8 @@
         b.setAttribute('aria-pressed', String(active));
       });
       optSequential.classList.toggle('hidden', config.mode !== 'sequential');
-      optRandom.classList.toggle('hidden', config.mode !== 'random');
+      optRandom.classList.toggle('hidden', config.mode !== 'random' && config.mode !== 'timeattack');
+      optDojo.classList.toggle('hidden', config.mode !== 'dojo');
       updateTitleMeta();
     });
   });
@@ -1311,6 +1831,7 @@
         chip.classList.add('active');
         if (group === 'seqGoal') config.seqGoal = Number(chip.dataset.value);
         if (group === 'randMax') config.randMax = Number(chip.dataset.value);
+        if (group === 'dojoMax') config.dojoMax = Number(chip.dataset.value);
         if (group === 'speed') config.speed = chip.dataset.value;
         updateTitleMeta();
       });
@@ -1323,6 +1844,16 @@
     config.practice = chkPractice.checked;
   });
 
+  document.getElementById('dex-mode-tabs').querySelectorAll('.choice-chip').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      A.playUiClick();
+      document.getElementById('dex-mode-tabs').querySelectorAll('.choice-chip').forEach((t) => t.classList.remove('active'));
+      tab.classList.add('active');
+      dexView = tab.dataset.view;
+      renderDexModal();
+    });
+  });
+
   document.getElementById('dex-tabs').querySelectorAll('.choice-chip').forEach((tab) => {
     tab.addEventListener('click', () => {
       A.playUiClick();
@@ -1330,7 +1861,7 @@
       tab.classList.add('active');
       dexRange = Number(tab.dataset.range);
       elDexDetail.textContent = '光っている そすうを タップしてみてね！';
-      renderDex();
+      renderDexPrimes();
     });
   });
 
@@ -1362,46 +1893,90 @@
   function getCurrentSpeed() {
     const preset = SPEED_PRESETS[config.speed];
     const progress = session ? session.spawnedCount : 0;
-    const zSpeed = Math.min(preset.zMax, preset.zBase + progress * preset.ramp);
+    let zSpeed = Math.min(preset.zMax, preset.zBase + progress * preset.ramp);
     const ratio = (zSpeed - preset.zBase) / Math.max(0.001, preset.zMax - preset.zBase);
-    const interval = preset.intervalBase - (preset.intervalBase - preset.intervalMin) * ratio;
-    return { zSpeed, interval };
+    let interval = preset.intervalBase - (preset.intervalBase - preset.intervalMin) * ratio;
+
+    // タイムアタックは少しテンポアップして爽快に
+    if (config.mode === 'timeattack') {
+      zSpeed *= 1.1;
+      interval *= 0.86;
+    }
+
+    // 早送り or スロー倍率
+    let flowMul = 1.0;
+    if (isBoosting()) {
+      flowMul = 2.65;
+    } else if (session && session.slowTimer > 0) {
+      flowMul = 0.50;
+    }
+    return { zSpeed: zSpeed * flowMul, interval, flowMul };
   }
 
   function update(dt) {
     globalTime += dt;
 
-    // 雲をゆっくり流す
     for (const c of clouds) {
       c.x += c.speed * dt;
       if (c.x > 1.2) c.x = -0.2;
     }
 
-    // 画面シェイク減衰
-    if (shakeMag > 0) {
-      shakeMag = Math.max(0, shakeMag - dt * 42);
+    if (session && session.slowTimer > 0) {
+      for (const sf of snowFlakes) {
+        sf.y += sf.speed * dt;
+        sf.x += Math.sin(globalTime * 1.8 + sf.phase) * 0.015 * dt;
+        if (sf.y > 1.05) { sf.y = -0.05; sf.x = Math.random(); }
+      }
     }
 
-    // ゲート発光減衰
-    if (gatePulse.intensity > 0) {
-      gatePulse.intensity = Math.max(0, gatePulse.intensity - dt * 2.8);
+    if (shakeMag > 0) shakeMag = Math.max(0, shakeMag - dt * 42);
+    if (gatePulse.intensity > 0) gatePulse.intensity = Math.max(0, gatePulse.intensity - dt * 2.8);
+
+    // スキャンレーザー波
+    if (scanWave) {
+      scanWave.z += dt * 2.6;
+      if (scanWave.z > 1.08) scanWave = null;
     }
 
-    // ロードスクロール（手前0 → 奥1 へ進む！）
     if (state === 'playing' && session) {
-      const { zSpeed, interval } = getCurrentSpeed();
-      roadScroll = (roadScroll + zSpeed * dt * 1.0) % 1;
+      // スロータイマー減算
+      if (session.slowTimer > 0) {
+        session.slowTimer = Math.max(0, session.slowTimer - dt);
+        elSlowTimerText.textContent = session.slowTimer.toFixed(1);
+        if (session.slowTimer <= 0) {
+          A.setSlow(false);
+          elSlowBanner.classList.add('hidden');
+        }
+      }
 
-      // 数字スポーン
+      // タイムアタックタイマー
+      if (config.mode === 'timeattack') {
+        session.timeLeft = Math.max(0, session.timeLeft - dt);
+        const ceilSec = Math.ceil(session.timeLeft);
+        if (ceilSec <= 10 && ceilSec >= 1 && ceilSec < session.lastWarnSec) {
+          session.lastWarnSec = ceilSec;
+          A.playTimeWarn();
+        }
+        elHudProgress.textContent = `${session.timeLeft.toFixed(1)}s`;
+        elHudProgressFill.style.width = `${Math.min(100, (session.timeLeft / TIME_ATTACK_SEC) * 100)}%`;
+        elHudProgressChip.classList.toggle('is-urgent', session.timeLeft <= 10 && session.timeLeft > 0);
+        if (session.timeLeft <= 0 && !session.ended) {
+          finishGame(true, true);
+          return;
+        }
+      }
+
+      const { zSpeed, interval, flowMul } = getCurrentSpeed();
+      roadScroll = (roadScroll + zSpeed * dt) % 1;
+
       if (!session.finishedSpawning) {
-        session.spawnTimer -= dt;
+        session.spawnTimer -= dt * flowMul;
         if (session.spawnTimer <= 0) {
           spawnNumberItem();
           session.spawnTimer = interval;
         }
       }
 
-      // 数字の奥行き更新
       const reached = [];
       for (const it of session.items) {
         it.spawnAge += dt;
@@ -1421,12 +1996,10 @@
         }
       }
 
-      // FEVER 中は時々キラキラ紙ふぶきを降らせる
       if (session && session.isFever && Math.random() < dt * 10) {
         spawnConfettiRain(1);
       }
     } else if (state !== 'paused') {
-      // タイトル・カウントダウン・リザルト中の背景デモスクロール
       const demoSpeed = 0.14;
       roadScroll = (roadScroll + demoSpeed * dt) % 1;
 
@@ -1436,7 +2009,10 @@
           const lane = Math.floor(Math.random() * 3);
           const pal = CARD_PALETTES[demoNextNum % CARD_PALETTES.length];
           demoItems.push({
+            kind: 'number',
             value: demoNextNum,
+            variant: demoNextNum === 7 || demoNextNum === 23 ? 'gold' : (demoNextNum === 19 || demoNextNum === 57 ? 'challenge' : 'normal'),
+            scanned: false,
             lane,
             z: 0,
             spawnAge: 0,
@@ -1444,7 +2020,7 @@
             wobblePhase: Math.random() * Math.PI * 2
           });
           demoNextNum = demoNextNum >= 31 ? 2 : demoNextNum + 1;
-          demoSpawnTimer = 1.4;
+          demoSpawnTimer = 1.35;
         }
         for (const d of demoItems) {
           d.spawnAge += dt;
@@ -1460,7 +2036,6 @@
       }
     }
 
-    // パーティクル更新
     for (const pt of particles) {
       pt.life += dt;
       pt.x += pt.vx * dt;
@@ -1470,15 +2045,12 @@
     }
     particles = particles.filter((pt) => pt.life < pt.maxLife);
 
-    // リング更新
     for (const r of rings) r.life += dt;
     rings = rings.filter((r) => r.life < r.maxLife);
 
-    // 捕獲ビーム更新
     for (const b of beams) b.life += dt;
     beams = beams.filter((b) => b.life < b.maxLife);
 
-    // 合成数分裂ピース更新
     for (const sp of splitPieces) {
       sp.life += dt;
       sp.x += sp.vx * dt;
@@ -1488,7 +2060,6 @@
     }
     splitPieces = splitPieces.filter((sp) => sp.life < sp.maxLife);
 
-    // 逃げた素数更新
     for (const ep of escapedPrimes) {
       ep.life += dt;
       ep.x += ep.vx * dt;
@@ -1497,7 +2068,6 @@
     }
     escapedPrimes = escapedPrimes.filter((ep) => ep.life < ep.maxLife);
 
-    // フローティングテキスト更新
     for (const ft of floatTexts) {
       ft.life += dt;
       ft.y += ft.vy * dt;
@@ -1505,12 +2075,9 @@
     }
     floatTexts = floatTexts.filter((ft) => ft.life < ft.maxLife);
 
-    // マイルストーンバナー更新
     if (milestoneBanner) {
       milestoneBanner.life += dt;
-      if (milestoneBanner.life >= milestoneBanner.maxLife) {
-        milestoneBanner = null;
-      }
+      if (milestoneBanner.life >= milestoneBanner.maxLife) milestoneBanner = null;
     }
   }
 
@@ -1571,13 +2138,16 @@
   function draw() {
     ctx.save();
     if (shakeMag > 0.2) {
-      const sx = (Math.random() - 0.5) * 2 * shakeMag;
-      const sy = (Math.random() - 0.5) * 1.4 * shakeMag;
-      ctx.translate(sx, sy);
+      ctx.translate(
+        (Math.random() - 0.5) * 2 * shakeMag,
+        (Math.random() - 0.5) * 1.4 * shakeMag
+      );
     }
 
     const m = getRoadMetrics();
     const isFever = Boolean(session && session.isFever);
+    const isSlow = Boolean(session && session.slowTimer > 0);
+    const boosting = isBoosting();
     const theme = SKY_THEMES[(session ? session.themeIndex : 0) % SKY_THEMES.length];
 
     // 1. 空の背景
@@ -1587,6 +2157,10 @@
       skyGrad.addColorStop(0, `hsl(${hShift}, 88%, 58%)`);
       skyGrad.addColorStop(0.55, `hsl(${(hShift + 55) % 360}, 92%, 72%)`);
       skyGrad.addColorStop(1, `hsl(${(hShift + 115) % 360}, 95%, 86%)`);
+    } else if (isSlow) {
+      skyGrad.addColorStop(0, '#0284c7');
+      skyGrad.addColorStop(0.6, '#7dd3fc');
+      skyGrad.addColorStop(1, '#e0f2fe');
     } else {
       skyGrad.addColorStop(0, theme.top);
       skyGrad.addColorStop(0.6, theme.mid);
@@ -1595,15 +2169,15 @@
     ctx.fillStyle = skyGrad;
     ctx.fillRect(-20, -20, W + 40, m.vpY + 120);
 
-    // キラキラ星（空）
+    // キラキラ星
     for (const st of bgStars) {
       const tw = 0.35 + 0.65 * Math.sin(globalTime * st.speed + st.phase);
-      ctx.fillStyle = `rgba(255, 255, 255, ${isFever ? tw * 0.95 : tw * 0.55})`;
-      drawStar(st.x * W, st.y * H, 4, st.r * (isFever ? 1.8 : 1.2), st.r * 0.45, globalTime * 0.4);
+      ctx.fillStyle = `rgba(255, 255, 255, ${isFever ? tw * 0.95 : tw * 0.58})`;
+      drawStar(st.x * W, st.y * H, 4, st.r * (isFever ? 1.8 : 1.25), st.r * 0.45, globalTime * 0.4);
       ctx.fill();
     }
 
-    // 大きな虹のアーチ（奥の背景）
+    // 虹のアーチ
     ctx.save();
     const rainbowCols = ['rgba(255,77,141,0.22)', 'rgba(255,159,67,0.22)', 'rgba(255,210,63,0.24)', 'rgba(34,197,94,0.22)', 'rgba(56,189,248,0.22)', 'rgba(168,85,247,0.22)'];
     const baseRad = Math.min(W, H) * 0.46;
@@ -1616,17 +2190,19 @@
     });
     ctx.restore();
 
-    // ふわふわ雲
     for (const c of clouds) {
       drawCloud(c.x * W, c.y * H, c.scale * (W < 600 ? 0.72 : 1));
     }
 
-    // 2. 地面（草原＆パステル丘）
+    // 2. 地面
     const groundGrad = ctx.createLinearGradient(0, m.vpY, 0, H);
     if (isFever) {
       groundGrad.addColorStop(0, '#a7f3d0');
       groundGrad.addColorStop(0.5, '#38bdf8');
       groundGrad.addColorStop(1, '#818cf8');
+    } else if (isSlow) {
+      groundGrad.addColorStop(0, '#bae6fd');
+      groundGrad.addColorStop(1, '#0ea5e9');
     } else {
       groundGrad.addColorStop(0, theme.hill1);
       groundGrad.addColorStop(1, theme.hill2);
@@ -1634,74 +2210,76 @@
     ctx.fillStyle = groundGrad;
     ctx.fillRect(-20, m.vpY, W + 40, H - m.vpY + 40);
 
-    // 遠景のぷっくり丘
-    ctx.fillStyle = isFever ? 'rgba(255,255,255,0.28)' : theme.hill1;
+    ctx.fillStyle = isFever ? 'rgba(255,255,255,0.28)' : isSlow ? '#e0f2fe' : theme.hill1;
     ctx.beginPath();
     ctx.ellipse(W * 0.14, m.vpY + 12, W * 0.30, 52, 0, Math.PI, 0);
     ctx.ellipse(W * 0.86, m.vpY + 14, W * 0.32, 58, 0, Math.PI, 0);
     ctx.fill();
 
-    // 地面のチェック模様っぽい遠近ストライプ（横方向への流れ感）
+    // 地面のシームレス遠近ストライプ
     const stripeCount = 10;
-    for (let i = 0; i < stripeCount; i++) {
-      const z0 = (i / stripeCount + roadScroll) % 1;
-      const z1 = Math.min(1, z0 + 0.5 / stripeCount);
+    const gStep = 1 / stripeCount;
+    const gOff = roadScroll % gStep;
+    for (let i = -2; i <= stripeCount; i++) {
+      const z0 = Math.max(-0.08, i * gStep + gOff);
+      const z1 = Math.min(1.0, i * gStep + gOff + gStep * 0.5);
       if (z1 <= z0) continue;
       const p0 = project(0, z0);
       const p1 = project(0, z1);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.085)';
       ctx.fillRect(-20, p1.y, W + 40, p0.y - p1.y);
     }
 
-    // 3. 3D ナンバーロード（手前 → 奥のベルトコンベア）
-    drawRoad(m, theme, isFever);
+    // 3. 3D ナンバーロード
+    drawRoad(m, theme, isFever, isSlow, boosting);
 
-    // 4. サイドのキャンディポール（奥から手前の順に描画）
-    drawSidePoles(isFever);
+    // 4. サイドのキャンディポール
+    drawSidePoles(isFever, isSlow);
 
-    // 5. 奥のワープゲート（合成数OKゲート）
+    // 5. 奥のワープゲート
     drawFarGate(m, isFever);
 
-    // 6. 流れる数字カード（奥 z=1 → 手前 z=0 の順＝ペインターズアルゴリズムで重なり正確！）
+    // 6. 数字カード ＆ アイテムオーブ（奥 → 手前）
     const activeItems = state === 'title' ? demoItems : (session ? session.items : []);
     const sortedForDraw = [...activeItems].sort((a, b) => b.z - a.z);
     for (const it of sortedForDraw) {
-      drawNumberCard(it, state === 'title');
+      if (it.kind === 'item') drawItemOrb(it);
+      else drawNumberCard(it, state === 'title');
     }
 
-    // 7. 捕獲ビーム
+    // 7. スキャンレーザー波
+    if (scanWave) drawScanWave(scanWave.z);
+
+    // 8. 各種エフェクト
     drawBeams();
-
-    // 8. 合成数分裂ピース
     drawSplitPieces();
-
-    // 9. 逃げた素数
     drawEscapedPrimes();
-
-    // 10. 衝撃波リング
     drawRings();
-
-    // 11. パーティクル（星・紙ふぶき・ハート）
     drawParticles();
 
-    // 12. フローティングテキスト
-    drawFloatTexts();
-
-    // 13. マイルストーンバナー
-    if (milestoneBanner) {
-      drawMilestoneBanner(milestoneBanner);
+    // 9. 早送り / FEVER のスピードライン（集中線）
+    if (boosting || isFever) {
+      drawSpeedLines(m, boosting);
     }
+
+    // 10. スロー中のクリスタル雪結晶＆青い周辺光
+    if (isSlow) {
+      drawSlowOverlay();
+    }
+
+    // 11. フローティングテキスト＆マイルストーンバナー
+    drawFloatTexts();
+    if (milestoneBanner) drawMilestoneBanner(milestoneBanner);
 
     ctx.restore();
   }
 
-  function drawRoad(m, theme, isFever) {
+  function drawRoad(m, theme, isFever, isSlow, boosting) {
     const pNearL = project(-1.08, -0.08);
     const pNearR = project(1.08, -0.08);
     const pFarL = project(-1.08, 1.0);
     const pFarR = project(1.08, 1.0);
 
-    // ロードの白い外側縁石
     ctx.beginPath();
     ctx.moveTo(pNearL.x, pNearL.y);
     ctx.lineTo(pFarL.x, pFarL.y);
@@ -1711,7 +2289,6 @@
     ctx.fillStyle = '#ffffff';
     ctx.fill();
 
-    // ロード本体
     const rNearL = project(-1, -0.08);
     const rNearR = project(1, -0.08);
     const rFarL = project(-1, 1.0);
@@ -1722,6 +2299,9 @@
       roadGrad.addColorStop(0, '#311b6e');
       roadGrad.addColorStop(0.5, '#581c87');
       roadGrad.addColorStop(1, '#be185d');
+    } else if (isSlow) {
+      roadGrad.addColorStop(0, '#0c4a6e');
+      roadGrad.addColorStop(1, '#0369a1');
     } else {
       roadGrad.addColorStop(0, theme.roadA);
       roadGrad.addColorStop(1, theme.roadB);
@@ -1736,11 +2316,10 @@
     ctx.fillStyle = roadGrad;
     ctx.fill();
 
-    // ロード上のクリップ内でベルトコンベア帯＆シェブロン矢印（手前→奥！）を描く
     ctx.save();
     ctx.clip();
 
-    // 交互のベルト帯（手前端 -0.08 〜 奥 1.0 までシームレスにスクロール）
+    // シームレスなベルト帯
     const bands = 10;
     const stepZ = 1 / bands;
     const bandOffset = roadScroll % stepZ;
@@ -1752,7 +2331,7 @@
       const aR = project(1, z0);
       const bL = project(-1, z1);
       const bR = project(1, z1);
-      ctx.fillStyle = isFever ? 'rgba(255, 255, 255, 0.13)' : 'rgba(255, 255, 255, 0.065)';
+      ctx.fillStyle = isFever ? 'rgba(255,255,255,0.13)' : boosting ? 'rgba(253,224,71,0.14)' : 'rgba(255,255,255,0.065)';
       ctx.beginPath();
       ctx.moveTo(aL.x, aL.y);
       ctx.lineTo(bL.x, bL.y);
@@ -1762,26 +2341,25 @@
       ctx.fill();
     }
 
-    // 3レーンの区切りライン
+    // 3レーン区切り
     [-0.31, 0.31].forEach((off) => {
       const pn = project(off, -0.05);
       const pf = project(off, 1.0);
       ctx.beginPath();
       ctx.moveTo(pn.x, pn.y);
       ctx.lineTo(pf.x, pf.y);
-      ctx.strokeStyle = isFever ? 'rgba(255, 232, 102, 0.48)' : 'rgba(125, 211, 252, 0.35)';
+      ctx.strokeStyle = isFever ? 'rgba(255,232,102,0.48)' : 'rgba(125,211,252,0.35)';
       ctx.lineWidth = 3;
       ctx.stroke();
     });
 
-    // 各レーンに「奥向き (^)」の光るシェブロン矢印！手前から奥への流れが一目でわかる！
+    // 奥向きの光るシェブロン矢印 (^)
     const chevCount = 7;
     for (let i = 0; i < chevCount; i++) {
       const z = (i / chevCount + roadScroll) % 1;
-      const alpha = Math.sin(z * Math.PI) * (isFever ? 0.55 : 0.34);
+      const alpha = Math.sin(z * Math.PI) * (boosting ? 0.72 : isFever ? 0.55 : 0.34);
       if (alpha <= 0.02) continue;
-
-      const zTip = Math.min(1.0, z + 0.042);
+      const zTip = Math.min(1.0, z + 0.044);
       for (const laneOff of LANE_OFFSETS) {
         const pL = project(laneOff - 0.17, z);
         const pR = project(laneOff + 0.17, z);
@@ -1791,9 +2369,13 @@
         ctx.moveTo(pL.x, pL.y);
         ctx.lineTo(pTip.x, pTip.y);
         ctx.lineTo(pR.x, pR.y);
-        ctx.strokeStyle = isFever
-          ? `hsla(${(globalTime * 160 + z * 240) % 360}, 95%, 72%, ${alpha})`
-          : `rgba(125, 211, 252, ${alpha})`;
+        ctx.strokeStyle = boosting
+          ? `rgba(253, 224, 71, ${alpha})`
+          : isFever
+            ? `hsla(${(globalTime * 160 + z * 240) % 360}, 95%, 72%, ${alpha})`
+            : isSlow
+              ? `rgba(186, 230, 253, ${alpha})`
+              : `rgba(125, 211, 252, ${alpha})`;
         ctx.lineWidth = Math.max(2, 5.5 * pL.scale);
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
@@ -1801,7 +2383,7 @@
       }
     }
 
-    // タイミングゾーン（手前 PERFECT ラインのさりげない光線）
+    // 手前 PERFECT ライン
     const pPerfL = project(-1, 0.36);
     const pPerfR = project(1, 0.36);
     ctx.beginPath();
@@ -1815,27 +2397,25 @@
 
     ctx.restore();
 
-    // ロード左右のネオンエッジライン
+    // ネオンエッジライン
     [[-1.02, '#ff5c93'], [1.02, '#38bdf8']].forEach(([off, col]) => {
       const pn = project(off, -0.08);
       const pf = project(off, 1.0);
       ctx.beginPath();
       ctx.moveTo(pn.x, pn.y);
       ctx.lineTo(pf.x, pf.y);
-      ctx.strokeStyle = isFever ? `hsl(${(globalTime * 180) % 360}, 95%, 65%)` : col;
+      ctx.strokeStyle = boosting ? '#fde047' : isFever ? `hsl(${(globalTime * 180) % 360}, 95%, 65%)` : col;
       ctx.lineWidth = 4;
       ctx.stroke();
     });
   }
 
-  function drawSidePoles(isFever) {
+  function drawSidePoles(isFever, isSlow) {
     const poleCount = 6;
     const list = [];
     for (let i = 0; i < poleCount; i++) {
-      const z = (i / poleCount + roadScroll) % 1;
-      list.push({ z, id: i });
+      list.push({ z: (i / poleCount + roadScroll) % 1, id: i });
     }
-    // 奥から手前へ描画（ポール固有の id で色を固定し、ラップ時の色ズレを防止）
     list.sort((a, b) => b.z - a.z);
     const colors = ['#ff5c93', '#ffd23f', '#38bdf8', '#22c55e', '#a855f7', '#fb923c'];
 
@@ -1846,26 +2426,24 @@
         const poleW = Math.max(2.5, 7 * p.scale);
         const bulbR = Math.max(3.5, 11 * p.scale);
 
-        // 影
         ctx.fillStyle = 'rgba(0,0,0,0.14)';
         ctx.beginPath();
         ctx.ellipse(p.x, p.y, bulbR * 1.1, bulbR * 0.35, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // 支柱
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(p.x - poleW * 0.5, p.y - poleH, poleW, poleH);
 
-        // 先端のキャンディ玉
         const c = isFever
           ? `hsl(${(globalTime * 220 + z * 300) % 360}, 95%, 65%)`
-          : colors[(id + (side > 0 ? 3 : 0)) % colors.length];
+          : isSlow
+            ? '#7dd3fc'
+            : colors[(id + (side > 0 ? 3 : 0)) % colors.length];
         ctx.fillStyle = c;
         ctx.beginPath();
         ctx.arc(p.x, p.y - poleH, bulbR, 0, Math.PI * 2);
         ctx.fill();
 
-        // ツヤ
         ctx.fillStyle = 'rgba(255,255,255,0.65)';
         ctx.beginPath();
         ctx.arc(p.x - bulbR * 0.3, p.y - poleH - bulbR * 0.3, bulbR * 0.32, 0, Math.PI * 2);
@@ -1883,7 +2461,6 @@
     const baseY = m.vpY;
 
     ctx.save();
-    // ゲート内部のポータル光膜
     const portalGrad = ctx.createRadialGradient(cx, baseY - gateH * 0.35, 4, cx, baseY - gateH * 0.35, gateW * 0.55);
     if (gatePulse.intensity > 0.05) {
       portalGrad.addColorStop(0, '#ffffff');
@@ -1905,7 +2482,6 @@
     ctx.closePath();
     ctx.fill();
 
-    // 回転する渦リング
     ctx.save();
     ctx.beginPath();
     ctx.ellipse(cx, baseY, gateW * 0.48, gateH * 0.96, 0, Math.PI, 0);
@@ -1920,7 +2496,6 @@
     ctx.setLineDash([]);
     ctx.restore();
 
-    // ゲートアーチ本体
     const archStroke = gatePulse.intensity > 0.1
       ? gatePulse.color
       : (isFever ? `hsl(${(globalTime * 180) % 360}, 92%, 62%)` : '#ffffff');
@@ -1938,8 +2513,7 @@
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    // ゲート上部の小さなプレート「スルー GATE」
-    const tagW = Math.max(88, Math.min(130, gateW * 0.72));
+    const tagW = Math.max(90, Math.min(132, gateW * 0.72));
     const tagH = 22;
     const tagY = baseY - gateH - tagH * 0.78;
     roundRectPath(cx - tagW * 0.5, tagY, tagW, tagH, 999);
@@ -1958,19 +2532,89 @@
     ctx.restore();
   }
 
+  function drawItemOrb(orb) {
+    const p = project(LANE_OFFSETS[orb.lane], orb.z);
+    const base = getBaseCardSize();
+    const def = ITEM_DEFS[orb.itemType];
+
+    const u = Math.min(1, orb.spawnAge / 0.28);
+    const popScale = u < 1 ? 0.2 + 0.8 * (1 + Math.sin(u * Math.PI * 1.35) * (1 - u) * 0.55) : 1;
+    const isHover = orb.id === hoveredId;
+    const s = p.scale * popScale * (isHover ? 1.14 : 1.0);
+    const r = Math.max(12, base.w * 0.34 * s);
+    const bob = Math.sin(globalTime * 6.5 + orb.wobblePhase) * 6 * p.scale;
+
+    const cx = p.x;
+    const cy = p.y - base.h * p.scale * 0.52 + bob;
+
+    ctx.save();
+    if (orb.z > 0.88) {
+      ctx.globalAlpha = Math.max(0.2, 1 - (orb.z - 0.88) / 0.12);
+    }
+
+    // 地面の影
+    ctx.fillStyle = 'rgba(18, 12, 48, 0.26)';
+    ctx.beginPath();
+    ctx.ellipse(cx, p.y + 2 * s, r * 0.9, Math.max(3, r * 0.26), 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 回転する光輪
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(globalTime * 2.5);
+    ctx.strokeStyle = def.bg2;
+    ctx.lineWidth = Math.max(2, 3.5 * s);
+    ctx.setLineDash([6 * s, 5 * s]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.24, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // オーブ本体
+    const g = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.45, def.bg1);
+    g.addColorStop(1, def.bg2);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = Math.max(2, 4 * s);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    // 絵文字
+    ctx.font = `${Math.max(13, Math.round(r * 1.08))}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(def.emoji, cx, cy + 1);
+
+    // ミニラベル
+    if (s > 0.38) {
+      const lw = Math.max(46, r * 2.15);
+      const lh = Math.max(13, 18 * s);
+      roundRectPath(cx - lw * 0.5, cy + r * 0.72, lw, lh, 999);
+      ctx.fillStyle = def.ring;
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `900 ${Math.max(9, Math.round(lh * 0.62))}px "M PLUS Rounded 1c", sans-serif`;
+      ctx.fillText(def.label, cx, cy + r * 0.72 + lh * 0.54);
+    }
+
+    ctx.restore();
+  }
+
   function drawNumberCard(item, isDemo) {
     const p = project(LANE_OFFSETS[item.lane], item.z);
     const base = getBaseCardSize();
 
-    // 出現時のぷっくりバウンド（0 〜 0.28秒）
     const u = Math.min(1, item.spawnAge / 0.28);
-    let popScale = 1;
-    if (u < 1) {
-      // 弾むオーバーシュート
-      popScale = 0.2 + 0.8 * (1 + Math.sin(u * Math.PI * 1.35) * (1 - u) * 0.55);
-    }
+    const popScale = u < 1 ? 0.2 + 0.8 * (1 + Math.sin(u * Math.PI * 1.35) * (1 - u) * 0.55) : 1;
 
-    // ゲート直前で吸い込まれる微小演出
     let gateAlpha = isDemo ? 0.58 : 1;
     let suckScale = 1;
     if (item.z > 0.90) {
@@ -1981,8 +2625,9 @@
 
     const isHover = !isDemo && item.id === hoveredId;
     const hoverScale = isHover ? 1.09 : 1.0;
+    const isGold = item.variant === 'gold';
+    const isChallenge = item.variant === 'challenge';
 
-    // 軽いふわふわ揺れ
     const bob = Math.sin(globalTime * 5.2 + item.wobblePhase) * 3.5 * p.scale;
 
     const s = p.scale * popScale * suckScale * hoverScale;
@@ -1998,13 +2643,34 @@
     ctx.save();
     ctx.globalAlpha = gateAlpha;
 
-    // 1. ロード上の接地シャドウ
+    // 1. 接地シャドウ
     ctx.fillStyle = 'rgba(18, 12, 48, 0.34)';
     ctx.beginPath();
     ctx.ellipse(cx, groundY + 2 * s, cw * 0.48, Math.max(4, 12 * s), 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 2. ホバー時の回転ターゲットリング
+    // 2. 特殊カードのオーラ（ネタバレなし！）
+    if (isGold) {
+      const pulse = 1 + Math.sin(globalTime * 8) * 0.06;
+      const g = ctx.createRadialGradient(cx, topY + ch * 0.5, cw * 0.2, cx, topY + ch * 0.5, cw * 0.82 * pulse);
+      g.addColorStop(0, 'rgba(254, 240, 138, 0.65)');
+      g.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, topY + ch * 0.5, cw * 0.82 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (isChallenge) {
+      const pulse = 1 + Math.sin(globalTime * 10) * 0.08;
+      const g = ctx.createRadialGradient(cx, topY + ch * 0.5, cw * 0.2, cx, topY + ch * 0.5, cw * 0.85 * pulse);
+      g.addColorStop(0, 'rgba(217, 70, 239, 0.62)');
+      g.addColorStop(1, 'rgba(109, 40, 217, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, topY + ch * 0.5, cw * 0.85 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3. ホバー時の回転ターゲットリング
     if (isHover) {
       ctx.save();
       ctx.translate(cx, topY + ch * 0.5);
@@ -2013,25 +2679,43 @@
       ctx.lineWidth = 4;
       ctx.setLineDash([10, 7]);
       ctx.beginPath();
-      ctx.arc(0, 0, Math.max(cw, ch) * 0.63, 0, Math.PI * 2);
+      ctx.arc(0, 0, Math.max(cw, ch) * 0.64, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // 3. 3D キャンディの厚み（底面ブロック）
+    // フレーム色（ゴールド / CHANCE / 通常6色）
+    const frameDark = isGold ? '#92400e' : isChallenge ? '#4c1d95' : item.palette.dark;
+    const frameLight = isGold ? '#fef9c3' : isChallenge ? '#fae8ff' : item.palette.light;
+
+    // 4. 3D 厚み
     roundRectPath(cx - cw * 0.5, topY + depthH, cw, ch, radius);
-    ctx.fillStyle = item.palette.dark;
+    ctx.fillStyle = frameDark;
     ctx.fill();
 
-    // 4. 外側カラフルフレーム
+    // 5. 外側フレーム
     roundRectPath(cx - cw * 0.5, topY, cw, ch, radius);
-    ctx.fillStyle = item.palette.main;
+    if (isGold) {
+      const gg = ctx.createLinearGradient(cx - cw * 0.5, topY, cx + cw * 0.5, topY + ch);
+      gg.addColorStop(0, '#fef08a');
+      gg.addColorStop(0.5, '#f59e0b');
+      gg.addColorStop(1, '#fde047');
+      ctx.fillStyle = gg;
+    } else if (isChallenge) {
+      const cg = ctx.createLinearGradient(cx - cw * 0.5, topY, cx + cw * 0.5, topY + ch);
+      cg.addColorStop(0, '#a855f7');
+      cg.addColorStop(0.5, '#ec4899');
+      cg.addColorStop(1, '#6366f1');
+      ctx.fillStyle = cg;
+    } else {
+      ctx.fillStyle = item.palette.main;
+    }
     ctx.fill();
-    ctx.lineWidth = Math.max(2, 4 * s);
-    ctx.strokeStyle = isHover ? '#fff7b0' : '#ffffff';
+    ctx.lineWidth = Math.max(2, (isGold || isChallenge ? 4.8 : 4) * s);
+    ctx.strokeStyle = isHover || isGold ? '#fffbeb' : '#ffffff';
     ctx.stroke();
 
-    // 5. 内側フェイス（真っ白ベースで 2〜1000 が圧倒的に読みやすい！）
+    // 6. 内側フェイス（真っ白ベースで数字くっきり！）
     const inset = Math.max(4, 9.5 * s);
     roundRectPath(
       cx - cw * 0.5 + inset,
@@ -2042,11 +2726,11 @@
     );
     const faceGrad = ctx.createLinearGradient(0, topY + inset, 0, topY + ch - inset);
     faceGrad.addColorStop(0, '#ffffff');
-    faceGrad.addColorStop(1, item.palette.light);
+    faceGrad.addColorStop(1, frameLight);
     ctx.fillStyle = faceGrad;
     ctx.fill();
 
-    // 6. 上部のキャンディ光沢ハイライト
+    // 7. 光沢ハイライト
     roundRectPath(
       cx - cw * 0.38,
       topY + inset * 1.15,
@@ -2057,7 +2741,19 @@
     ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
     ctx.fill();
 
-    // 7. 数字テキスト（桁数に応じて最適サイズ）
+    // ゴールドカードの周囲を回る小さなキラキラ星
+    if (isGold && s > 0.35) {
+      for (let i = 0; i < 2; i++) {
+        const a = globalTime * 3.2 + i * Math.PI;
+        const sx = cx + Math.cos(a) * cw * 0.52;
+        const sy = topY + ch * 0.5 + Math.sin(a) * ch * 0.46;
+        ctx.fillStyle = '#fef08a';
+        drawStar(sx, sy, 4, 8 * s, 3 * s, globalTime * 2);
+        ctx.fill();
+      }
+    }
+
+    // 8. 数字テキスト
     const str = String(item.value);
     const len = str.length;
     const sizeFactor = len === 1 ? 0.60 : len === 2 ? 0.54 : len === 3 ? 0.42 : 0.34;
@@ -2067,43 +2763,160 @@
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    // さりげない立体文字影
     const textY = topY + ch * 0.53;
     ctx.fillStyle = 'rgba(43, 30, 84, 0.14)';
     ctx.fillText(str, cx, textY + Math.max(1, 2.5 * s));
-
-    // クッキリ本体文字
-    ctx.fillStyle = '#24174c';
+    ctx.fillStyle = isChallenge ? '#3b0764' : isGold ? '#78350f' : '#24174c';
     ctx.fillText(str, cx, textY);
 
+    // 9. 上部ミニタグ（スキャン済みヒント > CHANCE > GOLD）
+    if (!isDemo && item.scanned) {
+      const hintLabel = item.isPrime ? '★ そすう!' : `÷${M.smallestFactor(item.value)}`;
+      const pillBg = item.isPrime ? '#ff4d8d' : '#10b981';
+      drawCardTopPill(cx, topY, s, hintLabel, pillBg);
+    } else if (isChallenge && s > 0.32) {
+      drawCardTopPill(cx, topY, s, '⚠️ CHANCE', '#7c3aed');
+    } else if (isGold && s > 0.32) {
+      drawCardTopPill(cx, topY, s, '✨ ×3 GOLD', '#d97706');
+    }
+
+    ctx.restore();
+  }
+
+  function drawCardTopPill(cx, topY, s, text, bg) {
+    const fz = Math.max(9.5, Math.round(13.5 * s));
+    ctx.font = `900 ${fz}px "M PLUS Rounded 1c", sans-serif`;
+    const pw = Math.max(46, ctx.measureText(text).width + 14 * Math.max(0.65, s));
+    const ph = Math.max(16, 22 * s);
+    const py = topY - ph * 0.68;
+
+    roundRectPath(cx - pw * 0.5, py, pw, ph, 999);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, 2.4 * s);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, cx, py + ph * 0.54);
+  }
+
+  function drawScanWave(z) {
+    const pL = project(-1.12, Math.min(1, z));
+    const pR = project(1.12, Math.min(1, z));
+    const pBackL = project(-1.12, Math.max(-0.08, z - 0.14));
+    const pBackR = project(1.12, Math.max(-0.08, z - 0.14));
+
+    ctx.save();
+    const grad = ctx.createLinearGradient(0, pL.y, 0, pBackL.y);
+    grad.addColorStop(0, 'rgba(34, 211, 238, 0.78)');
+    grad.addColorStop(1, 'rgba(34, 211, 238, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(pL.x, pL.y);
+    ctx.lineTo(pR.x, pR.y);
+    ctx.lineTo(pBackR.x, pBackR.y);
+    ctx.lineTo(pBackL.x, pBackL.y);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(pL.x, pL.y);
+    ctx.lineTo(pR.x, pR.y);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 6 * pL.scale;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawSpeedLines(m, boosting) {
+    ctx.save();
+    const count = boosting ? 20 : 12;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + Math.floor(globalTime * 18) * 0.13;
+      const dist0 = Math.min(W, H) * (boosting ? 0.34 : 0.42);
+      const dist1 = Math.max(W, H) * 0.78;
+      const x0 = m.vpX + Math.cos(ang) * dist0;
+      const y0 = m.vpY + Math.sin(ang) * dist0;
+      const x1 = m.vpX + Math.cos(ang) * dist1;
+      const y1 = m.vpY + Math.sin(ang) * dist1;
+
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.strokeStyle = boosting
+        ? 'rgba(255, 248, 180, 0.28)'
+        : `hsla(${(globalTime * 180 + i * 32) % 360}, 95%, 80%, 0.16)`;
+      ctx.lineWidth = boosting ? 3 : 2;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawSlowOverlay() {
+    ctx.save();
+    const vig = ctx.createRadialGradient(W * 0.5, H * 0.5, Math.min(W, H) * 0.3, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    vig.addColorStop(0, 'rgba(186,230,253,0)');
+    vig.addColorStop(1, 'rgba(56,189,248,0.28)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    for (const sf of snowFlakes) {
+      drawStar(sf.x * W, sf.y * H, 6, sf.r, sf.r * 0.35, globalTime * 0.9 + sf.phase);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
   function drawBeams() {
     for (const b of beams) {
       const t = b.life / b.maxLife;
-      const alpha = 1 - t;
       ctx.save();
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = 1 - t;
       ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
 
-      // 外側グロー
-      ctx.beginPath();
-      ctx.moveTo(b.sx, b.sy);
-      ctx.lineTo(b.tx, b.ty);
-      ctx.strokeStyle = b.color;
-      ctx.lineWidth = (b.isSpecial ? 22 : 14) * (1 - t * 0.5);
-      ctx.stroke();
+      if (b.isElectric) {
+        // マグネット用のジグザグ稲妻ビーム！
+        const segs = 6;
+        const buildPath = () => {
+          ctx.beginPath();
+          ctx.moveTo(b.sx, b.sy);
+          for (let i = 1; i < segs; i++) {
+            const f = i / segs;
+            const jx = (Math.random() - 0.5) * 26;
+            const jy = (Math.random() - 0.5) * 26;
+            ctx.lineTo(b.sx + (b.tx - b.sx) * f + jx, b.sy + (b.ty - b.sy) * f + jy);
+          }
+          ctx.lineTo(b.tx, b.ty);
+        };
+        buildPath();
+        ctx.strokeStyle = '#c084fc';
+        ctx.lineWidth = 14 * (1 - t * 0.4);
+        ctx.stroke();
+        buildPath();
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 5 * (1 - t * 0.4);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(b.sx, b.sy);
+        ctx.lineTo(b.tx, b.ty);
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = (b.isSpecial ? 22 : 14) * (1 - t * 0.5);
+        ctx.stroke();
 
-      // 内側白コア
-      ctx.beginPath();
-      ctx.moveTo(b.sx, b.sy);
-      ctx.lineTo(b.tx, b.ty);
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = (b.isSpecial ? 9 : 6) * (1 - t * 0.5);
-      ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(b.sx, b.sy);
+        ctx.lineTo(b.tx, b.ty);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = (b.isSpecial ? 9 : 6) * (1 - t * 0.5);
+        ctx.stroke();
+      }
 
-      // キャッチネット風サークル
       ctx.beginPath();
       ctx.arc(b.tx, b.ty, 20 + t * 28, 0, Math.PI * 2);
       ctx.strokeStyle = '#ffffff';
@@ -2144,14 +2957,12 @@
   function drawEscapedPrimes() {
     for (const ep of escapedPrimes) {
       const t = ep.life / ep.maxLife;
-      const alpha = Math.max(0, 1 - t);
       const flap = Math.sin(globalTime * 28) * 0.55;
 
       ctx.save();
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = Math.max(0, 1 - t);
       ctx.translate(ep.x, ep.y);
 
-      // 小さなパタパタ羽（左右）
       for (const side of [-1, 1]) {
         ctx.save();
         ctx.translate(side * 18, -2);
@@ -2163,7 +2974,6 @@
         ctx.restore();
       }
 
-      // 逃げていくミニ数字バッジ
       ctx.fillStyle = ep.color;
       ctx.beginPath();
       ctx.arc(0, 0, 20, 0, Math.PI * 2);
@@ -2229,9 +3039,7 @@
       const t = ft.life / ft.maxLife;
       const pop = t < 0.14 ? 0.65 + (t / 0.14) * 0.48 : t < 0.25 ? 1.13 - ((t - 0.14) / 0.11) * 0.13 : 1;
       const alpha = t < 0.68 ? 1 : Math.max(0, 1 - (t - 0.68) / 0.32);
-
-      // 画面端からはみ出さないようにクランプ
-      const x = Math.max(96, Math.min(W - 96, ft.x));
+      const x = Math.max(100, Math.min(W - 100, ft.x));
 
       ctx.save();
       ctx.globalAlpha = alpha;

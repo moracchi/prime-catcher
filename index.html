@@ -5,8 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="素数Another">
   <meta name="theme-color" content="#38bdf8">
-  <title>けんちゃんの 素数を捕まえろ！</title>
+  <title>素数をつかまえろ！Another</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ff4d8d'/%3E%3Cstop offset='0.5' stop-color='%23ffd23f'/%3E%3Cstop offset='1' stop-color='%2338bdf8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='3' y='3' width='58' height='58' rx='18' fill='url(%23g)' stroke='%23fff' stroke-width='4'/%3E%3Ctext x='32' y='43' font-family='sans-serif' font-size='32' font-weight='900' text-anchor='middle' fill='%232b1e54'%3E7%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800;900&display=swap" rel="stylesheet">
@@ -15,12 +17,21 @@
 <body>
   <div id="app" class="app-root">
     <!-- 3D遠近メインゲームキャンバス（手前から奥へ数字が流れる） -->
-    <canvas id="game-canvas" aria-label="けんちゃんの 素数を捕まえろ ゲーム画面"></canvas>
+    <canvas id="game-canvas" aria-label="素数をつかまえろ！Another ゲーム画面"></canvas>
 
     <!-- 画面フラッシュ演出用オーバーレイ -->
     <div id="screen-flash" class="screen-flash" aria-hidden="true"></div>
 
-    <!-- 常時右上のサウンドボタン（タイトル画面でも使える） -->
+    <!-- 実績バッジ解除トースト -->
+    <div id="badge-toast" class="badge-toast hidden" role="status" aria-live="polite">
+      <span id="badge-toast-icon" class="toast-icon">🏆</span>
+      <div class="toast-body">
+        <span class="toast-kicker">バッジ ゲット！</span>
+        <strong id="badge-toast-name">はじめてのそすう</strong>
+      </div>
+    </div>
+
+    <!-- 常時右上のサウンドボタン（タイトル・リザルト画面用） -->
     <div id="floating-audio" class="floating-audio">
       <button id="btn-se-title" class="pill-icon-btn" type="button" aria-label="効果音のオンオフ">🔊 こうかおん</button>
       <button id="btn-bgm-title" class="pill-icon-btn" type="button" aria-label="BGMのオンオフ">🎵 おんがく</button>
@@ -37,7 +48,7 @@
           <span class="chip-label">コンボ</span>
           <span id="hud-combo" class="chip-value">0</span>
         </div>
-        <div class="hud-chip chip-progress">
+        <div class="hud-chip chip-progress" id="hud-progress-chip">
           <span id="hud-progress-label" class="chip-label">じゅんばん</span>
           <span id="hud-progress" class="chip-value">2 / 100</span>
           <div id="hud-progress-track" class="mini-track">
@@ -59,9 +70,14 @@
       </div>
     </header>
 
-    <!-- FEVER バナー -->
-    <div id="fever-banner" class="fever-banner hidden" aria-live="polite">
-      🌈 FEVER TIME!! スコア ×2 ✨
+    <!-- 状態バナー（FEVER / SLOW） -->
+    <div class="status-banners" aria-live="polite">
+      <div id="fever-banner" class="fever-banner hidden">
+        🌈 FEVER TIME!! スコア ×2 ✨
+      </div>
+      <div id="slow-banner" class="slow-banner hidden">
+        ❄️ SLOW TIME! <span id="slow-timer-text">5.0</span>s
+      </div>
     </div>
 
     <!-- プレイ中の方向ガイド（開始直後にやさしく表示してフェード） -->
@@ -127,6 +143,19 @@
       <div id="mascot-bubble" class="mascot-bubble">そすうを つかまえよう！</div>
     </div>
 
+    <!-- プレイ中右下：おたすけスキル（ヒントスキャン）＆早送りボタン -->
+    <div id="skill-dock" class="skill-dock hidden" aria-label="スキル操作">
+      <button id="btn-scan" class="skill-btn skill-scan" type="button" title="ヒントスキャン (Space / H)">
+        <span class="skill-icon">🔍</span>
+        <span class="skill-label">スキャン</span>
+        <span id="scan-count" class="skill-badge">3</span>
+      </button>
+      <button id="btn-boost" class="skill-btn skill-boost" type="button" title="おしている間 はやおくり (Shift / ↑)">
+        <span class="skill-icon">⏩</span>
+        <span class="skill-label">おくり</span>
+      </button>
+    </div>
+
     <!-- カウントダウン -->
     <div id="countdown-overlay" class="countdown-overlay hidden" aria-live="assertive">
       <div id="countdown-text" class="countdown-text">3</div>
@@ -136,20 +165,22 @@
     <section id="screen-title" class="overlay-screen" aria-label="タイトル画面">
       <div class="panel title-panel">
         <div class="title-hero">
-          <div class="title-badge">✨ 3D ナンバーロード ✨</div>
-          <h1 class="game-logo">
-            <span class="logo-sub">けんちゃんの</span>
+          <div class="title-badge">✨ けんちゃんの 3D ナンバーロード ✨</div>
+          <h1 class="game-logo" aria-label="素数をつかまえろ！Another">
             <span class="logo-main">
-              <span class="c1">素</span><span class="c2">数</span><span class="c3">を</span><span class="c4">捕</span><span class="c5">ま</span><span class="c6">え</span><span class="c7">ろ</span><span class="c8">！</span>
+              <span class="c1">素</span><span class="c2">数</span><span class="c3">を</span><span class="c4">つ</span><span class="c5">か</span><span class="c6">ま</span><span class="c7">え</span><span class="c8">ろ</span><span class="c9">！</span>
+            </span>
+            <span class="logo-another-wrap">
+              <span class="logo-another">★ Another ★</span>
             </span>
           </h1>
           <p class="title-tagline">
             手前から おくへ ながれる数字！<br>
-            <strong>そすう</strong>は クリックで キャッチ！ <strong>ごうせいすう</strong>は スルーしよう！
+            <strong>そすう</strong>は クリック！ <strong>ごうせいすう</strong>は スルーしよう！
           </p>
         </div>
 
-        <!-- モード選択 -->
+        <!-- 4つのモード選択 -->
         <div class="section-block">
           <div class="section-label">🎮 モードを えらぼう</div>
           <div class="mode-grid" role="radiogroup" aria-label="ゲームモード">
@@ -160,8 +191,19 @@
             </button>
             <button type="button" class="mode-card" data-mode="random" id="mode-random" aria-pressed="false">
               <span class="mode-icon">🎲</span>
-              <span class="mode-title">ランダムモード</span>
+              <span class="mode-title">ランダム</span>
               <span class="mode-desc">いろんな すうじが<br>つぎつぎ とびだす！</span>
+            </button>
+            <button type="button" class="mode-card" data-mode="timeattack" id="mode-timeattack" aria-pressed="false">
+              <span class="mode-icon">⏱️</span>
+              <span class="mode-title">60びょうアタック</span>
+              <span class="mode-desc">1ぷんかんで ハイスコア！<br>ミスは -3びょう</span>
+            </button>
+            <button type="button" class="mode-card" data-mode="dojo" id="mode-dojo" aria-pressed="false">
+              <span class="mode-tag-another">ANOTHER</span>
+              <span class="mode-icon">😈</span>
+              <span class="mode-title">ひっかけ道場</span>
+              <span class="mode-desc">57・91・143…<br>きすう だけの しょうぶ！</span>
             </button>
           </div>
         </div>
@@ -177,7 +219,7 @@
           </div>
         </div>
 
-        <!-- ランダムモード用：範囲設定 -->
+        <!-- ランダム / タイムアタック用：範囲設定 -->
         <div class="section-block hidden" id="opt-random">
           <div class="section-label">🎯 すうじの はんい</div>
           <div class="chip-row" data-group="randMax">
@@ -188,7 +230,17 @@
           </div>
         </div>
 
-        <!-- スピード＆れんしゅう設定 -->
+        <!-- Another ひっかけ道場用：範囲設定 -->
+        <div class="section-block hidden" id="opt-dojo">
+          <div class="section-label">😈 道場の レベル（ぐうすう・5のばいすう なし！）</div>
+          <div class="chip-row" data-group="dojoMax">
+            <button type="button" class="choice-chip active" data-value="100">〜100<small>しょきゅう</small></button>
+            <button type="button" class="choice-chip" data-value="300">〜300<small>ちゅうきゅう</small></button>
+            <button type="button" class="choice-chip" data-value="1000">〜1000<small>おに</small></button>
+          </div>
+        </div>
+
+        <!-- スピード設定 -->
         <div class="section-block">
           <div class="section-label">⚡ はやさ</div>
           <div class="chip-row" data-group="speed">
@@ -199,7 +251,7 @@
         </div>
 
         <div class="title-extras">
-          <label class="practice-toggle">
+          <label class="practice-toggle" id="practice-wrap">
             <input type="checkbox" id="chk-practice">
             <span class="toggle-track"><span class="toggle-knob"></span></span>
             <span class="toggle-text">💖 れんしゅう（ライフ ∞）</span>
@@ -216,7 +268,7 @@
 
         <div class="sub-btn-row">
           <button id="btn-dex" class="btn-secondary" type="button">
-            📖 そすうずかん <span id="dex-count-badge" class="count-badge">0/168</span>
+            📖 ずかん・バッジ <span id="dex-count-badge" class="count-badge">0/168</span>
           </button>
           <button id="btn-help" class="btn-secondary" type="button">
             ❓ あそびかた
@@ -292,32 +344,51 @@
       </div>
     </section>
 
-    <!-- ===== そすうずかんモーダル ===== -->
-    <section id="modal-dex" class="overlay-screen hidden" aria-label="そすうずかん">
+    <!-- ===== そすうずかん & バッジモーダル ===== -->
+    <section id="modal-dex" class="overlay-screen hidden" aria-label="そすうずかんとバッジ">
       <div class="panel modal-panel">
         <div class="modal-header">
-          <h2 class="panel-title">📖 そすうずかん</h2>
+          <h2 class="panel-title">📖 ずかん ＆ バッジ</h2>
           <button id="btn-close-dex" class="close-btn" type="button" aria-label="とじる">✕</button>
         </div>
-        <p class="panel-sub">
-          つかまえた そすうが キラキラ ひかるよ！ タップすると ひみつが 見られるよ。
-          <strong id="dex-summary">0 / 168 こ</strong>
-        </p>
-        <div class="dex-progress-bar">
-          <div id="dex-progress-fill" class="dex-progress-fill"></div>
+
+        <!-- 親タブ：ずかん / バッジ -->
+        <div class="chip-row dex-mode-tabs" id="dex-mode-tabs">
+          <button type="button" class="choice-chip active" data-view="primes">📖 そすうずかん</button>
+          <button type="button" class="choice-chip" data-view="badges">🏅 バッジ <small id="badge-tab-count">0/12</small></button>
         </div>
 
-        <div class="chip-row dex-tabs" id="dex-tabs">
-          <button type="button" class="choice-chip active" data-range="100">2〜100</button>
-          <button type="button" class="choice-chip" data-range="300">101〜300</button>
-          <button type="button" class="choice-chip" data-range="1000">301〜1000</button>
+        <!-- そすうずかんビュー -->
+        <div id="view-dex-primes">
+          <p class="panel-sub">
+            つかまえた そすうが キラキラ ひかるよ！ タップすると ひみつが 見られるよ。
+            <strong id="dex-summary">0 / 168 こ</strong>
+          </p>
+          <div class="dex-progress-bar">
+            <div id="dex-progress-fill" class="dex-progress-fill"></div>
+          </div>
+
+          <div class="chip-row dex-tabs" id="dex-tabs">
+            <button type="button" class="choice-chip active" data-range="100">2〜100</button>
+            <button type="button" class="choice-chip" data-range="300">101〜300</button>
+            <button type="button" class="choice-chip" data-range="1000">301〜1000</button>
+          </div>
+
+          <div id="dex-detail" class="dex-detail">
+            光っている そすうを タップしてみてね！
+          </div>
+
+          <div id="dex-grid" class="dex-grid"></div>
         </div>
 
-        <div id="dex-detail" class="dex-detail">
-          光っている そすうを タップしてみてね！
+        <!-- 実績バッジビュー -->
+        <div id="view-dex-badges" class="hidden">
+          <p class="panel-sub">
+            いろんな チャレンジを クリアして バッジを あつめよう！
+            <strong id="badge-summary">0 / 12 こ</strong>
+          </p>
+          <div id="badge-grid" class="badge-grid"></div>
         </div>
-
-        <div id="dex-grid" class="dex-grid"></div>
       </div>
     </section>
 
@@ -333,22 +404,29 @@
           <div class="help-card hc-pink">
             <div class="help-emoji">👆✨</div>
             <div>
-              <h3>そすう は クリックで キャッチ！</h3>
-              <p>手前から おくへ ながれていく数字が <strong>そすう</strong>（1と その数でしか われない数）なら、おくのゲートに つくまえに クリック（タップ）しよう！ 手前ではやく つかまえるほど 高とくてん（PERFECT!）！</p>
-            </div>
-          </div>
-          <div class="help-card hc-mint">
-            <div class="help-emoji">🌿🚪</div>
-            <div>
-              <h3>ごうせいすう は なにもせず スルー！</h3>
-              <p>かけざんに わけられる数（例：<code>12 = 2×2×3</code>）は、さわらずに おくのゲートまで とおりすぎさせよう！ もしクリックしちゃうと、パカッと ぶんれつして ハートが へるよ。</p>
+              <h3>そすう は クリック！ ごうせいすう は スルー！</h3>
+              <p>手前から おくへ ながれる数字が <strong>そすう</strong> なら クリックでキャッチ（手前ほど <code>PERFECT!!</code>）。<strong>ごうせいすう</strong>（例：<code>12=2×2×3</code>）は おくのゲートまで 通りすぎさせよう！</p>
             </div>
           </div>
           <div class="help-card hc-gold">
-            <div class="help-emoji">🌈🔥</div>
+            <div class="help-emoji">👑⚠️</div>
             <div>
-              <h3>10コンボで FEVER TIME！</h3>
-              <p>れんぞくで せいかいすると 音がどんどん 高くなって 気持ちいい！ 10コンボで にじいろの <strong>FEVER TIME（スコア2ばい）</strong> に とつにゅう！</p>
+              <h3>とくべつな カード（ネタバレなし！）</h3>
+              <p><strong>✨ ゴールドカード</strong>は せいかいで <strong>スコア 3ばい！</strong> <strong>⚠️ CHANCEカード</strong>（むらさきオーラ）を 正しく見やぶると <strong>+300点ボーナス！</strong>（※どちらも そすう・ごうせいすう 両方に出るよ！）</p>
+            </div>
+          </div>
+          <div class="help-card hc-mint">
+            <div class="help-emoji">🧲❄️</div>
+            <div>
+              <h3>きらきら アイテムオーブ（スルーしてもOK）</h3>
+              <p><strong>💖 ハート</strong>：ライフ+1 ／ <strong>❄️ スロー時計</strong>：5びょう ゆっくりに！ ／ <strong>🧲 マグネット</strong>：画面にいる <strong>そすうだけ</strong> を いっきに 全キャッチ！</p>
+            </div>
+          </div>
+          <div class="help-card hc-purple">
+            <div class="help-emoji">🔍⏩</div>
+            <div>
+              <h3>スキャン ＆ はやおくり</h3>
+              <p>右下の <strong>🔍 スキャン</strong> で 約数のヒントを表示（10コンボごとに +1 かいふく！）。<strong>⏩ おくり</strong>（または ロードのあいた所を長おし）で はやおくり＋スピードスルーボーナス！</p>
             </div>
           </div>
         </div>
@@ -356,12 +434,12 @@
         <div class="hint-box">
           <h4>💡 そすうを 見わける コツ！</h4>
           <ul>
-            <li><strong>2 いがいの ぐうすう</strong>（4, 6, 8, 10…）は ぜんぶ 2で われる！</li>
-            <li><strong>5 いがいの 1のくらいが 5</strong>（15, 25, 35…）は 5で われる！</li>
-            <li><strong>けたを たして 3のばいすう</strong>なら 3で われる！（例：<code>51 → 5+1=6</code>、<code>57 → 5+7=12</code>）</li>
-            <li><strong>ひっかけに ちゅうい！</strong> <code>49=7×7</code>、<code>77=7×11</code>、<code>91=7×13</code>、<code>121=11×11</code></li>
+            <li><strong>2 いがいの ぐうすう</strong>（4, 6, 8…）は 2で われる！</li>
+            <li><strong>5 いがいの 1のくらいが 5</strong>（15, 25…）は 5で われる！</li>
+            <li><strong>けたを たして 3のばいすう</strong>なら 3で われる！（<code>51→6</code>、<code>57→12</code>、<code>87→15</code>）</li>
+            <li><strong>有名ひっかけ！</strong> <code>49=7×7</code>、<code>91=7×13</code>、<code>119=7×17</code>、<code>143=11×13</code>、<code>221=13×17</code></li>
           </ul>
-          <p class="key-note">⌨️ パソコンでは <strong>1 / 2 / 3</strong>（または ← ↓ →）で 左・中・右のレーンをキャッチ、<strong>P</strong> で一時停止もできます。</p>
+          <p class="key-note">⌨️ キーボード：<strong>1 / 2 / 3</strong>（← ↓ →）でレーン捕獲、<strong>Space / H</strong> でスキャン、<strong>Shift / ↑</strong> で早送り、<strong>P</strong> で一時停止。</p>
         </div>
 
         <button id="btn-help-ok" class="btn-primary" type="button">わかった！ あそぶぞ！</button>
